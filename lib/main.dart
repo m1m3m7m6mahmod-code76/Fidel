@@ -389,6 +389,7 @@ class _AdminHomePageState extends State<AdminHomePage> {
     BranchesPage(),
     ContactSettingsPage(),
     VideosPage(),
+    HonorsPage(),
   ];
 
   final titles = const [
@@ -398,6 +399,7 @@ class _AdminHomePageState extends State<AdminHomePage> {
     'شعب و نمایندگی‌ها',
     'راه‌های ارتباطی',
     'ویدئوهای فیدل',
+    'افتخارات و مجوزها',
   ];
 
   Future<void> _editSlogan() async {
@@ -508,6 +510,11 @@ class _AdminHomePageState extends State<AdminHomePage> {
             icon: Icon(Icons.video_library_outlined),
             selectedIcon: Icon(Icons.video_library),
             label: 'ویدئوها',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.workspace_premium_outlined),
+            selectedIcon: Icon(Icons.workspace_premium),
+            label: 'افتخارات',
           ),
         ],
       ),
@@ -2168,6 +2175,472 @@ class _VideosPageState extends State<VideosPage> {
                               ? '${(uploadProgress * 100).toStringAsFixed(0)}٪'
                               : 'لطفاً صبر کنید',
                         ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+
+
+// -------------------- افتخارات و مجوزهای فیدل --------------------
+
+class HonorsPage extends StatefulWidget {
+  const HonorsPage({super.key});
+
+  @override
+  State<HonorsPage> createState() => _HonorsPageState();
+}
+
+class _HonorsPageState extends State<HonorsPage> {
+  bool saving = false;
+
+  String _imageContentType(String path) {
+    final ext = path.split('.').last.toLowerCase();
+    switch (ext) {
+      case 'png':
+        return 'image/png';
+      case 'webp':
+        return 'image/webp';
+      case 'gif':
+        return 'image/gif';
+      case 'heic':
+        return 'image/heic';
+      default:
+        return 'image/jpeg';
+    }
+  }
+
+  Future<void> _editHonor({
+    String? id,
+    Map<String, dynamic>? old,
+  }) async {
+    final title = TextEditingController(text: readText(old?['title']));
+    final description =
+        TextEditingController(text: readText(old?['description']));
+    final oldImages = (old?['images'] as List? ?? [])
+        .whereType<Map>()
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList();
+    final selectedImages = <XFile>[];
+    final removedOldImages = <Map<String, dynamic>>[];
+
+    final result = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: Text(id == null ? 'افزودن افتخار یا مجوز' : 'ویرایش افتخار یا مجوز'),
+              content: SizedBox(
+                width: 520,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextField(
+                        controller: title,
+                        decoration: const InputDecoration(
+                          labelText: 'عنوان افتخار یا مجوز',
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: description,
+                        maxLines: 3,
+                        decoration: const InputDecoration(
+                          labelText: 'توضیحات (اختیاری)',
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            try {
+                              final picked =
+                                  await ImagePicker().pickMultiImage(
+                                imageQuality: 85,
+                                maxWidth: 1800,
+                                maxHeight: 1800,
+                              );
+                              if (picked.isNotEmpty) {
+                                setDialogState(
+                                  () => selectedImages.addAll(picked),
+                                );
+                              }
+                            } catch (e) {
+                              if (context.mounted) {
+                                showMessage(context, 'انتخاب عکس ناموفق بود: $e');
+                              }
+                            }
+                          },
+                          icon: const Icon(Icons.add_photo_alternate_outlined),
+                          label: const Text('افزودن عکس از گالری'),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      if (oldImages.isEmpty && selectedImages.isEmpty)
+                        const Text(
+                          'هنوز عکسی برای این مورد انتخاب نشده است.',
+                          style: TextStyle(color: Colors.black54),
+                        ),
+                      ...oldImages.asMap().entries.map((entry) {
+                        final image = entry.value;
+                        final url = readText(image['url']);
+                        return Card(
+                          child: ListTile(
+                            leading: url.isEmpty
+                                ? const Icon(Icons.image)
+                                : ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Image.network(
+                                      url,
+                                      width: 54,
+                                      height: 54,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, __, ___) =>
+                                          const Icon(Icons.broken_image),
+                                    ),
+                                  ),
+                            title: Text('تصویر ثبت‌شده ${entry.key + 1}'),
+                            trailing: IconButton(
+                              tooltip: 'حذف تصویر',
+                              onPressed: () {
+                                setDialogState(() {
+                                  removedOldImages.add(image);
+                                  oldImages.removeAt(entry.key);
+                                });
+                              },
+                              icon: const Icon(
+                                Icons.delete_outline,
+                                color: Colors.red,
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
+                      ...selectedImages.asMap().entries.map((entry) {
+                        return Card(
+                          child: ListTile(
+                            leading: const Icon(
+                              Icons.image_outlined,
+                              color: fidelBlue,
+                            ),
+                            title: Text(
+                              entry.value.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: const Text('تصویر جدید؛ پس از ذخیره بارگذاری می‌شود'),
+                            trailing: IconButton(
+                              tooltip: 'حذف از فهرست',
+                              onPressed: () {
+                                setDialogState(
+                                  () => selectedImages.removeAt(entry.key),
+                                );
+                              },
+                              icon: const Icon(
+                                Icons.close,
+                                color: Colors.red,
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: const Text('انصراف'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: const Text('ذخیره'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (result == true) {
+      if (title.text.trim().isEmpty) {
+        if (mounted) showMessage(context, 'عنوان را وارد کنید.');
+      } else {
+        setState(() => saving = true);
+        final ref = id == null ? db.collection('honors').doc() : db.collection('honors').doc(id);
+        final newlyUploadedPaths = <String>[];
+        try {
+          final images = List<Map<String, dynamic>>.from(oldImages);
+          for (final file in selectedImages) {
+            final path = 'honors/${ref.id}/${DateTime.now().microsecondsSinceEpoch}_${file.name}';
+            final storageRef = FirebaseStorage.instance.ref().child(path);
+            final bytes = await file.readAsBytes();
+            final task = storageRef.putData(
+              bytes,
+              SettableMetadata(contentType: _imageContentType(file.name)),
+            );
+            final uploaded = await task;
+            final url = await uploaded.ref.getDownloadURL();
+            newlyUploadedPaths.add(path);
+            images.add({'url': url, 'storagePath': path});
+          }
+
+          await ref.set({
+            'title': title.text.trim(),
+            'description': description.text.trim(),
+            'images': images,
+            'updatedAt': FieldValue.serverTimestamp(),
+            if (id == null) 'createdAt': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+
+          for (final image in removedOldImages) {
+            final path = readText(image['storagePath']);
+            if (path.isNotEmpty) {
+              try {
+                await FirebaseStorage.instance.ref().child(path).delete();
+              } catch (_) {}
+            }
+          }
+          if (mounted) showMessage(context, 'اطلاعات افتخار یا مجوز ذخیره شد.');
+        } catch (e) {
+          for (final path in newlyUploadedPaths) {
+            try {
+              await FirebaseStorage.instance.ref().child(path).delete();
+            } catch (_) {}
+          }
+          if (mounted) showMessage(context, 'خطا در ذخیره افتخار یا مجوز: $e');
+        } finally {
+          if (mounted) setState(() => saving = false);
+        }
+      }
+    }
+
+    title.dispose();
+    description.dispose();
+  }
+
+  Future<void> _deleteHonor(
+    QueryDocumentSnapshot<Map<String, dynamic>> doc,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('حذف افتخار یا مجوز'),
+        content: Text('«${readText(doc.data()['title'])}» حذف شود؟'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('انصراف'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('حذف'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      final images = (doc.data()['images'] as List? ?? [])
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+      for (final image in images) {
+        final path = readText(image['storagePath']);
+        if (path.isNotEmpty) {
+          try {
+            await FirebaseStorage.instance.ref().child(path).delete();
+          } catch (_) {}
+        }
+      }
+      await doc.reference.delete();
+      if (mounted) showMessage(context, 'مورد انتخاب‌شده حذف شد.');
+    } catch (e) {
+      if (mounted) showMessage(context, 'خطا در حذف: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: db.collection('honors').snapshots(),
+          builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              return Center(child: Text('خطا: ${snapshot.error}'));
+            }
+            if (!snapshot.hasData) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            final docs = snapshot.data!.docs.toList()
+              ..sort((a, b) {
+                final aTime = a.data()['createdAt'];
+                final bTime = b.data()['createdAt'];
+                if (aTime is Timestamp && bTime is Timestamp) {
+                  return bTime.compareTo(aTime);
+                }
+                return 0;
+              });
+
+            return ListView(
+              padding: const EdgeInsets.all(14),
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'افتخارات و مجوزهای فیدل',
+                        style: TextStyle(
+                          color: fidelBlue,
+                          fontSize: 19,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    FilledButton.icon(
+                      onPressed: saving ? null : () => _editHonor(),
+                      icon: const Icon(Icons.add),
+                      label: const Text('افزودن'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'عنوان، توضیحات و چند تصویر برای هر افتخار یا مجوز ثبت کنید.',
+                  style: TextStyle(color: Colors.black54),
+                ),
+                const SizedBox(height: 10),
+                if (docs.isEmpty)
+                  const Card(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Center(
+                        child: Text('هنوز افتخار یا مجوزی ثبت نشده است.'),
+                      ),
+                    ),
+                  ),
+                ...docs.map((doc) {
+                  final data = doc.data();
+                  final images = (data['images'] as List? ?? [])
+                      .whereType<Map>()
+                      .map((item) => Map<String, dynamic>.from(item))
+                      .toList();
+                  return Card(
+                    child: ExpansionTile(
+                      leading: const Icon(
+                        Icons.workspace_premium,
+                        color: fidelGold,
+                        size: 30,
+                      ),
+                      title: Text(
+                        readText(data['title'], 'بدون عنوان'),
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      subtitle: Text('${images.length} تصویر'),
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (readText(data['description']).isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: Text(readText(data['description'])),
+                                ),
+                              if (images.isNotEmpty)
+                                SizedBox(
+                                  height: 145,
+                                  child: ListView.separated(
+                                    scrollDirection: Axis.horizontal,
+                                    itemCount: images.length,
+                                    separatorBuilder: (_, __) =>
+                                        const SizedBox(width: 8),
+                                    itemBuilder: (context, index) {
+                                      final url = readText(images[index]['url']);
+                                      return ClipRRect(
+                                        borderRadius: BorderRadius.circular(10),
+                                        child: url.isEmpty
+                                            ? const SizedBox(
+                                                width: 120,
+                                                child: Icon(Icons.broken_image),
+                                              )
+                                            : Image.network(
+                                                url,
+                                                width: 120,
+                                                fit: BoxFit.cover,
+                                                errorBuilder: (_, __, ___) =>
+                                                    const SizedBox(
+                                                  width: 120,
+                                                  child: Icon(Icons.broken_image),
+                                                ),
+                                              ),
+                                      );
+                                    },
+                                  ),
+                                ),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                children: [
+                                  TextButton.icon(
+                                    onPressed: saving
+                                        ? null
+                                        : () => _editHonor(id: doc.id, old: data),
+                                    icon: const Icon(Icons.edit),
+                                    label: const Text('ویرایش و تصاویر'),
+                                  ),
+                                  TextButton.icon(
+                                    onPressed: saving
+                                        ? null
+                                        : () => _deleteHonor(doc),
+                                    icon: const Icon(
+                                      Icons.delete_outline,
+                                      color: Colors.red,
+                                    ),
+                                    label: const Text('حذف'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+              ],
+            );
+          },
+        ),
+        if (saving)
+          Positioned.fill(
+            child: Container(
+              color: Colors.black26,
+              child: const Center(
+                child: Card(
+                  child: Padding(
+                    padding: EdgeInsets.all(22),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CircularProgressIndicator(),
+                        SizedBox(height: 12),
+                        Text('در حال ذخیره افتخار یا مجوز...'),
                       ],
                     ),
                   ),
