@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'product_images.dart';
 
@@ -154,7 +156,11 @@ dynamic findQuantity(Map<String, dynamic> data, int size) {
       data['موجودی_$size'];
 }
 
-Future<void> openFidelLink(BuildContext context, String rawValue, {String? platform}) async {
+Future<void> openFidelLink(
+  BuildContext context,
+  String rawValue, {
+  String? platform,
+}) async {
   var value = rawValue.trim();
   if (value.isEmpty) {
     showMessage(context, 'هنوز لینکی ثبت نشده است.');
@@ -174,7 +180,9 @@ Future<void> openFidelLink(BuildContext context, String rawValue, {String? platf
   }
   try {
     final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!opened && context.mounted) showMessage(context, 'باز کردن لینک ممکن نشد.');
+    if (!opened && context.mounted) {
+      showMessage(context, 'باز کردن لینک ممکن نشد.');
+    }
   } catch (e) {
     if (context.mounted) showMessage(context, 'خطا در باز کردن لینک: $e');
   }
@@ -339,7 +347,8 @@ class _LoginPageState extends State<LoginPage> {
                       child: const Text('فراموشی رمز عبور'),
                     ),
                     StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                      stream: db.collection('app_settings').doc('main').snapshots(),
+                      stream:
+                          db.collection('app_settings').doc('main').snapshots(),
                       builder: (context, snapshot) => Text(
                         readText(
                           snapshot.data?.data()?['slogan'],
@@ -554,10 +563,7 @@ class DashboardPage extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'خوش آمدید',
-                style: TextStyle(color: fidelGold),
-              ),
+              const Text('خوش آمدید', style: TextStyle(color: fidelGold)),
               const SizedBox(height: 8),
               const Text(
                 'مدیریت مجموعه فیدل',
@@ -863,21 +869,32 @@ class _ProductManagementPageState extends State<ProductManagementPage> {
                                 ],
                               ),
                               if (readText(data['type']).trim().isNotEmpty ||
-                                  readText(data['description']).trim().isNotEmpty) ...[
+                                  readText(data['description'])
+                                      .trim()
+                                      .isNotEmpty) ...[
                                 const SizedBox(height: 8),
                                 if (readText(data['type']).trim().isNotEmpty)
                                   ListTile(
                                     dense: true,
-                                    leading: const Icon(Icons.layers_outlined, color: fidelBlue),
+                                    leading: const Icon(
+                                      Icons.layers_outlined,
+                                      color: fidelBlue,
+                                    ),
                                     title: const Text('نوع ساخت و ویژگی‌ها'),
                                     subtitle: Text(readText(data['type'])),
                                   ),
-                                if (readText(data['description']).trim().isNotEmpty)
+                                if (readText(data['description'])
+                                    .trim()
+                                    .isNotEmpty)
                                   ListTile(
                                     dense: true,
-                                    leading: const Icon(Icons.description_outlined, color: fidelBlue),
+                                    leading: const Icon(
+                                      Icons.description_outlined,
+                                      color: fidelBlue,
+                                    ),
                                     title: const Text('توضیحات محصول'),
-                                    subtitle: Text(readText(data['description'])),
+                                    subtitle:
+                                        Text(readText(data['description'])),
                                   ),
                               ],
                               ...productSizes.map((size) {
@@ -894,7 +911,8 @@ class _ProductManagementPageState extends State<ProductManagementPage> {
                                         ? 'قیمت ثبت نشده'
                                         : 'قیمت: ${formatPrice(price)} تومان',
                                   ),
-                                  trailing: Text('موجودی: ${quantity ?? '—'}'),
+                                  trailing:
+                                      Text('موجودی: ${quantity ?? '—'}'),
                                 );
                               }),
                               const Divider(),
@@ -1611,7 +1629,8 @@ class BranchesPage extends StatelessWidget {
                                 width: double.infinity,
                                 height: 170,
                                 fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                                errorBuilder: (_, __, ___) =>
+                                    const SizedBox.shrink(),
                               ),
                             ),
                           const SizedBox(height: 8),
@@ -1622,7 +1641,9 @@ class BranchesPage extends StatelessWidget {
                             children: [
                               TextButton.icon(
                                 onPressed: () => _pickBranchImage(context, doc),
-                                icon: const Icon(Icons.add_photo_alternate_outlined),
+                                icon: const Icon(
+                                  Icons.add_photo_alternate_outlined,
+                                ),
                                 label: Text(
                                   readText(data['imageBase64']).isEmpty
                                       ? 'افزودن عکس شعبه'
@@ -1634,7 +1655,10 @@ class BranchesPage extends StatelessWidget {
                                   onPressed: () => doc.reference.set({
                                     'imageBase64': FieldValue.delete(),
                                   }, SetOptions(merge: true)),
-                                  icon: const Icon(Icons.delete_outline, color: Colors.red),
+                                  icon: const Icon(
+                                    Icons.delete_outline,
+                                    color: Colors.red,
+                                  ),
                                   label: const Text('حذف عکس'),
                                 ),
                               TextButton.icon(
@@ -1683,6 +1707,8 @@ class BranchesPage extends StatelessWidget {
   }
 }
 
+// -------------------- مدیریت ویدئوها --------------------
+
 class VideosPage extends StatefulWidget {
   const VideosPage({super.key});
 
@@ -1691,73 +1717,257 @@ class VideosPage extends StatefulWidget {
 }
 
 class _VideosPageState extends State<VideosPage> {
-  Future<void> _editVideo({String? id, Map<String, dynamic>? old}) async {
+  bool uploading = false;
+  double uploadProgress = 0;
+
+  Future<void> _editVideo({
+    String? id,
+    Map<String, dynamic>? old,
+  }) async {
     final title = TextEditingController(text: readText(old?['title']));
-    final url = TextEditingController(text: readText(old?['url']));
-    final description = TextEditingController(text: readText(old?['description']));
+    final description =
+        TextEditingController(text: readText(old?['description']));
+    XFile? selectedVideo;
+
     final result = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(id == null ? 'افزودن ویدئو' : 'ویرایش ویدئو'),
-        content: SizedBox(
-          width: 480,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: title,
-                  decoration: const InputDecoration(labelText: 'عنوان ویدئو'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: url,
-                  decoration: const InputDecoration(
-                    labelText: 'لینک ویدئو (آپارات، یوتیوب یا لینک مستقیم)',
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: Text(id == null ? 'افزودن ویدئو' : 'ویرایش ویدئو'),
+              content: SizedBox(
+                width: 480,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextField(
+                        controller: title,
+                        decoration: const InputDecoration(
+                          labelText: 'عنوان ویدئو',
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: description,
+                        maxLines: 3,
+                        decoration: const InputDecoration(
+                          labelText: 'توضیحات ویدئو (اختیاری)',
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          try {
+                            final picked = await ImagePicker().pickVideo(
+                              source: ImageSource.gallery,
+                              maxDuration: const Duration(minutes: 10),
+                            );
+                            if (picked != null) {
+                              setDialogState(() => selectedVideo = picked);
+                            }
+                          } catch (e) {
+                            if (context.mounted) {
+                              showMessage(context, 'انتخاب ویدئو ناموفق بود: $e');
+                            }
+                          }
+                        },
+                        icon: const Icon(Icons.video_library),
+                        label: Text(
+                          selectedVideo == null
+                              ? (id == null
+                                  ? 'انتخاب ویدئو از گالری'
+                                  : 'انتخاب ویدئوی جایگزین')
+                              : 'ویدئوی انتخاب‌شده: ${selectedVideo!.name}',
+                        ),
+                      ),
+                      if (id != null && selectedVideo == null)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 8),
+                          child: Text(
+                            'اگر ویدئوی جدید انتخاب نکنید، ویدئوی قبلی حفظ می‌شود.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.black54,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: description,
-                  maxLines: 3,
-                  decoration: const InputDecoration(labelText: 'توضیحات (اختیاری)'),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: const Text('انصراف'),
+                ),
+                FilledButton(
+                  onPressed: () {
+                    if (title.text.trim().isEmpty) {
+                      showMessage(context, 'عنوان ویدئو را وارد کنید.');
+                      return;
+                    }
+                    if (id == null && selectedVideo == null) {
+                      showMessage(context, 'ابتدا یک ویدئو از گالری انتخاب کنید.');
+                      return;
+                    }
+                    Navigator.pop(dialogContext, true);
+                  },
+                  child: const Text('ادامه و ذخیره'),
                 ),
               ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('انصراف'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('ذخیره'),
-          ),
-        ],
-      ),
+            );
+          },
+        );
+      },
     );
+
     if (result == true) {
-      if (title.text.trim().isEmpty || url.text.trim().isEmpty) {
-        showMessage(context, 'عنوان و لینک ویدئو را وارد کنید.');
-      } else {
-        final ref = id == null
-            ? db.collection('videos').doc()
-            : db.collection('videos').doc(id);
-        await ref.set({
-          'title': title.text.trim(),
-          'url': url.text.trim(),
-          'description': description.text.trim(),
-          'updatedAt': FieldValue.serverTimestamp(),
-          if (id == null) 'createdAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
-        if (mounted) showMessage(context, 'اطلاعات ویدئو ذخیره شد.');
+      await _saveVideo(
+        id: id,
+        old: old,
+        title: title.text.trim(),
+        description: description.text.trim(),
+        selectedVideo: selectedVideo,
+      );
+    }
+
+    title.dispose();
+    description.dispose();
+  }
+
+  String _videoContentType(String path) {
+    final extension = path.split('.').last.toLowerCase();
+    switch (extension) {
+      case 'mov':
+        return 'video/quicktime';
+      case 'webm':
+        return 'video/webm';
+      case '3gp':
+        return 'video/3gpp';
+      case 'mkv':
+        return 'video/x-matroska';
+      case 'avi':
+        return 'video/x-msvideo';
+      case 'm4v':
+        return 'video/x-m4v';
+      case 'mpeg':
+      case 'mpg':
+        return 'video/mpeg';
+      default:
+        return 'video/mp4';
+    }
+  }
+
+  Future<void> _saveVideo({
+    String? id,
+    Map<String, dynamic>? old,
+    required String title,
+    required String description,
+    XFile? selectedVideo,
+  }) async {
+    if (uploading) return;
+
+    setState(() {
+      uploading = true;
+      uploadProgress = 0;
+    });
+
+    String? newStoragePath;
+
+    try {
+      final docRef = id == null
+          ? db.collection('videos').doc()
+          : db.collection('videos').doc(id);
+
+      String videoUrl = readText(old?['url']);
+      String storagePath = readText(old?['storagePath']);
+
+      if (selectedVideo != null) {
+        final file = File(selectedVideo.path);
+        if (!await file.exists()) {
+          throw Exception('فایل انتخاب‌شده پیدا نشد.');
+        }
+
+        final extension = selectedVideo.name.contains('.')
+            ? selectedVideo.name.split('.').last.toLowerCase()
+            : 'mp4';
+
+        final uniqueName =
+            '${DateTime.now().millisecondsSinceEpoch}_${docRef.id}.$extension';
+
+        final storageRef =
+            FirebaseStorage.instance.ref().child('videos/$uniqueName');
+
+        newStoragePath = storageRef.fullPath;
+
+        final task = storageRef.putFile(
+          file,
+          SettableMetadata(
+            contentType: _videoContentType(selectedVideo.name),
+          ),
+        );
+
+        task.snapshotEvents.listen((event) {
+          if (!mounted) return;
+          if (event.totalBytes > 0) {
+            setState(() {
+              uploadProgress =
+                  event.bytesTransferred / event.totalBytes;
+            });
+          }
+        });
+
+        await task;
+        videoUrl = await storageRef.getDownloadURL();
+        storagePath = storageRef.fullPath;
+      }
+
+      await docRef.set({
+        'title': title,
+        'description': description,
+        'url': videoUrl,
+        'storagePath': storagePath,
+        'updatedAt': FieldValue.serverTimestamp(),
+        if (id == null) 'createdAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
+      // بعد از ذخیره موفق اطلاعات جدید، فایل قبلی حذف می‌شود.
+      final oldPath = readText(old?['storagePath']);
+      if (selectedVideo != null &&
+          oldPath.isNotEmpty &&
+          oldPath != newStoragePath) {
+        try {
+          await FirebaseStorage.instance.ref().child(oldPath).delete();
+        } catch (_) {
+          // خطای حذف فایل قبلی، اطلاعات ویدئوی جدید را خراب نمی‌کند.
+        }
+      }
+
+      if (mounted) showMessage(context, 'ویدئو با موفقیت ذخیره شد.');
+    } catch (e) {
+      // اگر ثبت اطلاعات شکست خورد، فایل تازه آپلودشده پاک می‌شود.
+      if (newStoragePath != null) {
+        try {
+          await FirebaseStorage.instance
+              .ref()
+              .child(newStoragePath)
+              .delete();
+        } catch (_) {}
+      }
+      if (mounted) {
+        showMessage(context, 'خطا در ذخیره ویدئو: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          uploading = false;
+          uploadProgress = 0;
+        });
       }
     }
-    title.dispose();
-    url.dispose();
-    description.dispose();
   }
 
   Future<void> _deleteVideo(
@@ -1780,97 +1990,197 @@ class _VideosPageState extends State<VideosPage> {
         ],
       ),
     );
-    if (yes == true) await doc.reference.delete();
+
+    if (yes != true) return;
+
+    try {
+      final path = readText(doc.data()['storagePath']);
+      if (path.isNotEmpty) {
+        try {
+          await FirebaseStorage.instance.ref().child(path).delete();
+        } on FirebaseException catch (e) {
+          if (e.code != 'object-not-found') rethrow;
+        }
+      }
+
+      await doc.reference.delete();
+      if (mounted) showMessage(context, 'ویدئو حذف شد.');
+    } catch (e) {
+      if (mounted) showMessage(context, 'خطا در حذف ویدئو: $e');
+    }
+  }
+
+  Future<void> _openVideo(
+    BuildContext context,
+    Map<String, dynamic> data,
+  ) async {
+    final url = readText(data['url']);
+    if (url.isNotEmpty) {
+      await openFidelLink(context, url);
+    } else {
+      showMessage(context, 'آدرس ویدئو ثبت نشده است.');
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: db.collection('videos').snapshots(),
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return Center(child: Text('خطا: ${snapshot.error}'));
-        }
-        if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        final docs = [...snapshot.data!.docs];
-        docs.sort((a, b) => readText(b.data()['createdAt'])
-            .compareTo(readText(a.data()['createdAt'])));
-        return ListView(
-          padding: const EdgeInsets.all(14),
-          children: [
-            Row(
+    return Stack(
+      children: [
+        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: db.collection('videos').snapshots(),
+          builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              return Center(child: Text('خطا: ${snapshot.error}'));
+            }
+            if (!snapshot.hasData) {
+              return const Center(child: CircularProgressIndicator());
+            }
+
+            final docs = [...snapshot.data!.docs];
+            docs.sort((a, b) {
+              final at = a.data()['createdAt'];
+              final bt = b.data()['createdAt'];
+              if (at is Timestamp && bt is Timestamp) {
+                return bt.compareTo(at);
+              }
+              return 0;
+            });
+
+            return ListView(
+              padding: const EdgeInsets.all(14),
               children: [
-                const Expanded(
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'ویدئوهای فیدل',
+                        style: TextStyle(
+                          color: fidelBlue,
+                          fontSize: 19,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    FilledButton.icon(
+                      onPressed: uploading ? null : () => _editVideo(),
+                      icon: const Icon(Icons.add),
+                      label: const Text('افزودن ویدئو'),
+                    ),
+                  ],
+                ),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
                   child: Text(
-                    'ویدئوهای فیدل',
-                    style: TextStyle(
-                      color: fidelBlue,
-                      fontSize: 19,
-                      fontWeight: FontWeight.bold,
+                    'ویدئو را مستقیماً از گالری گوشی انتخاب و در فضای ذخیره‌سازی فیدل بارگذاری کنید.',
+                  ),
+                ),
+                if (docs.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Center(
+                      child: Text('هنوز ویدئویی ثبت نشده است.'),
+                    ),
+                  ),
+                ...docs.map((doc) {
+                  final data = doc.data();
+                  final hasFile =
+                      readText(data['storagePath']).isNotEmpty;
+                  return Card(
+                    child: ListTile(
+                      leading: Icon(
+                        hasFile
+                            ? Icons.video_file
+                            : Icons.play_circle_outline,
+                        color: fidelBlue,
+                        size: 34,
+                      ),
+                      title: Text(
+                        readText(data['title']),
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      subtitle: Text(
+                        [
+                          readText(data['description']),
+                          hasFile
+                              ? 'فایل در فضای ذخیره‌سازی فیدل'
+                              : 'ویدئوی قدیمی با لینک',
+                        ].where((s) => s.isNotEmpty).join('\n'),
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      isThreeLine:
+                          readText(data['description']).isNotEmpty,
+                      onTap: () => _openVideo(context, data),
+                      trailing: PopupMenuButton<String>(
+                        onSelected: (value) {
+                          if (value == 'edit') {
+                            _editVideo(id: doc.id, old: data);
+                          }
+                          if (value == 'delete') {
+                            _deleteVideo(doc);
+                          }
+                        },
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                            value: 'edit',
+                            child: Text('ویرایش / جایگزینی ویدئو'),
+                          ),
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Text('حذف ویدئو'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }),
+              ],
+            );
+          },
+        ),
+        if (uploading)
+          Positioned.fill(
+            child: Container(
+              color: Colors.black26,
+              child: Center(
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text(
+                          'در حال بارگذاری ویدئو...',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 16),
+                        SizedBox(
+                          width: 220,
+                          child: LinearProgressIndicator(
+                            value: uploadProgress > 0
+                                ? uploadProgress
+                                : null,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          uploadProgress > 0
+                              ? '${(uploadProgress * 100).toStringAsFixed(0)}٪'
+                              : 'لطفاً صبر کنید',
+                        ),
+                      ],
                     ),
                   ),
                 ),
-                FilledButton.icon(
-                  onPressed: () => _editVideo(),
-                  icon: const Icon(Icons.add),
-                  label: const Text('افزودن ویدئو'),
-                ),
-              ],
-            ),
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 8),
-              child: Text(
-                'در این بخش لینک ویدئوهای معرفی محصولات، کارخانه و مجموعه را ثبت کنید.',
               ),
             ),
-            if (docs.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(child: Text('هنوز ویدئویی ثبت نشده است.')),
-              ),
-            ...docs.map((doc) {
-              final data = doc.data();
-              return Card(
-                child: ListTile(
-                  leading: const Icon(
-                    Icons.play_circle_outline,
-                    color: fidelBlue,
-                    size: 34,
-                  ),
-                  title: Text(
-                    readText(data['title']),
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  subtitle: Text(
-                    readText(data['description']).isEmpty
-                        ? readText(data['url'])
-                        : '${readText(data['description'])}\n${readText(data['url'])}',
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  isThreeLine: readText(data['description']).isNotEmpty,
-                  onTap: () => openFidelLink(context, readText(data['url'])),
-                  trailing: PopupMenuButton<String>(
-                    onSelected: (value) {
-                      if (value == 'edit') _editVideo(id: doc.id, old: data);
-                      if (value == 'delete') _deleteVideo(doc);
-                    },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'edit', child: Text('ویرایش')),
-                      PopupMenuItem(value: 'delete', child: Text('حذف')),
-                    ],
-                  ),
-                ),
-              );
-            }),
-          ],
-        );
-      },
+          ),
+      ],
     );
   }
 }
+
+// -------------------- تنظیمات ارتباطی --------------------
 
 class ContactSettingsPage extends StatefulWidget {
   const ContactSettingsPage({super.key});
@@ -1993,7 +2303,11 @@ class _ContactSettingsPageState extends State<ContactSettingsPage> {
                   ),
                   onTap: value.isEmpty
                       ? null
-                      : () => openFidelLink(context, value, platform: entry.key),
+                      : () => openFidelLink(
+                            context,
+                            value,
+                            platform: entry.key,
+                          ),
                 ),
               );
             }),
