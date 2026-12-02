@@ -846,10 +846,23 @@ class _ProductManagementPageState extends State<ProductManagementPage> {
                   final best = data['isBestseller'] == true;
                   return Card(
                     child: ExpansionTile(
-                      leading: ProductImageWidget(productId: doc.id),
+                      leading: SizedBox(
+                        width: 76,
+                        height: 76,
+                        child: ProductImageWidget(productId: doc.id),
+                      ),
                       title: Text(
                         name,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
+                        textDirection: TextDirection.rtl,
+                        textAlign: TextAlign.right,
+                        softWrap: true,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                          height: 1.5,
+                        ),
                       ),
                       subtitle: Text(
                         '${category == 'PLUS' ? 'پلاس' : 'اکونومی'}'
