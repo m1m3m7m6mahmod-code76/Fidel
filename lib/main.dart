@@ -1622,6 +1622,19 @@ class BranchesPage extends StatelessWidget {
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                   subtitle: Text(active ? 'فعال' : 'غیرفعال'),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: readText(data['imageBase64']).isEmpty
+                            ? 'افزودن عکس شعبه'
+                            : 'تغییر عکس شعبه',
+                        onPressed: () => _pickBranchImage(context, doc),
+                        icon: const Icon(Icons.add_photo_alternate_outlined),
+                      ),
+                      const Icon(Icons.expand_more),
+                    ],
+                  ),
                   children: [
                     Padding(
                       padding: const EdgeInsets.all(12),
@@ -2201,20 +2214,38 @@ class HonorsPage extends StatefulWidget {
 class _HonorsPageState extends State<HonorsPage> {
   bool saving = false;
 
-  String _imageContentType(String path) {
-    final ext = path.split('.').last.toLowerCase();
-    switch (ext) {
-      case 'png':
-        return 'image/png';
-      case 'webp':
-        return 'image/webp';
-      case 'gif':
-        return 'image/gif';
-      case 'heic':
-        return 'image/heic';
-      default:
-        return 'image/jpeg';
+  Widget _imageWidget(
+    Map<String, dynamic> image, {
+    double? width,
+    double? height,
+    BoxFit fit = BoxFit.cover,
+  }) {
+    final encoded = readText(image['base64']);
+    if (encoded.isNotEmpty) {
+      try {
+        return Image.memory(
+          base64Decode(encoded),
+          width: width,
+          height: height,
+          fit: fit,
+          errorBuilder: (_, __, ___) => const Icon(Icons.broken_image),
+        );
+      } catch (_) {
+        return const Icon(Icons.broken_image);
+      }
     }
+    // سازگاری با عکس‌های قدیمی که قبلاً در Storage ذخیره شده‌اند.
+    final url = readText(image['url']);
+    if (url.isNotEmpty) {
+      return Image.network(
+        url,
+        width: width,
+        height: height,
+        fit: fit,
+        errorBuilder: (_, __, ___) => const Icon(Icons.broken_image),
+      );
+    }
+    return const Icon(Icons.image_not_supported_outlined);
   }
 
   Future<void> _editHonor({
@@ -2229,7 +2260,6 @@ class _HonorsPageState extends State<HonorsPage> {
         .map((item) => Map<String, dynamic>.from(item))
         .toList();
     final selectedImages = <XFile>[];
-    final removedOldImages = <Map<String, dynamic>>[];
 
     final result = await showDialog<bool>(
       context: context,
@@ -2238,7 +2268,9 @@ class _HonorsPageState extends State<HonorsPage> {
         return StatefulBuilder(
           builder: (context, setDialogState) {
             return AlertDialog(
-              title: Text(id == null ? 'افزودن افتخار یا مجوز' : 'ویرایش افتخار یا مجوز'),
+              title: Text(
+                id == null ? 'افزودن افتخار یا مجوز' : 'ویرایش افتخار یا مجوز',
+              ),
               content: SizedBox(
                 width: 520,
                 child: SingleChildScrollView(
@@ -2265,16 +2297,13 @@ class _HonorsPageState extends State<HonorsPage> {
                         child: OutlinedButton.icon(
                           onPressed: () async {
                             try {
-                              final picked =
-                                  await ImagePicker().pickMultiImage(
-                                imageQuality: 85,
-                                maxWidth: 1800,
-                                maxHeight: 1800,
+                              final picked = await ImagePicker().pickMultiImage(
+                                imageQuality: 45,
+                                maxWidth: 1000,
+                                maxHeight: 1000,
                               );
                               if (picked.isNotEmpty) {
-                                setDialogState(
-                                  () => selectedImages.addAll(picked),
-                                );
+                                setDialogState(() => selectedImages.addAll(picked));
                               }
                             } catch (e) {
                               if (context.mounted) {
@@ -2286,7 +2315,13 @@ class _HonorsPageState extends State<HonorsPage> {
                           label: const Text('افزودن عکس از گالری'),
                         ),
                       ),
-                      const SizedBox(height: 8),
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          'عکس‌ها بدون Firebase Storage در Firestore ذخیره می‌شوند. برای هر مجوز، حجم کل عکس‌ها باید کمتر از ۷۰۰ کیلوبایت باشد.',
+                          style: TextStyle(fontSize: 11, color: Colors.black54),
+                        ),
+                      ),
                       if (oldImages.isEmpty && selectedImages.isEmpty)
                         const Text(
                           'هنوز عکسی برای این مورد انتخاب نشده است.',
@@ -2294,30 +2329,26 @@ class _HonorsPageState extends State<HonorsPage> {
                         ),
                       ...oldImages.asMap().entries.map((entry) {
                         final image = entry.value;
-                        final url = readText(image['url']);
                         return Card(
                           child: ListTile(
-                            leading: url.isEmpty
-                                ? const Icon(Icons.image)
-                                : ClipRRect(
-                                    borderRadius: BorderRadius.circular(8),
-                                    child: Image.network(
-                                      url,
-                                      width: 54,
-                                      height: 54,
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (_, __, ___) =>
-                                          const Icon(Icons.broken_image),
-                                    ),
-                                  ),
+                            leading: ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: _imageWidget(
+                                image,
+                                width: 54,
+                                height: 54,
+                              ),
+                            ),
                             title: Text('تصویر ثبت‌شده ${entry.key + 1}'),
+                            subtitle: Text(
+                              readText(image['base64']).isNotEmpty
+                                  ? 'ذخیره‌شده در Firestore'
+                                  : 'تصویر قدیمی',
+                            ),
                             trailing: IconButton(
                               tooltip: 'حذف تصویر',
                               onPressed: () {
-                                setDialogState(() {
-                                  removedOldImages.add(image);
-                                  oldImages.removeAt(entry.key);
-                                });
+                                setDialogState(() => oldImages.removeAt(entry.key));
                               },
                               icon: const Icon(
                                 Icons.delete_outline,
@@ -2339,18 +2370,13 @@ class _HonorsPageState extends State<HonorsPage> {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
-                            subtitle: const Text('تصویر جدید؛ پس از ذخیره بارگذاری می‌شود'),
+                            subtitle: const Text('پس از ذخیره در Firestore ثبت می‌شود'),
                             trailing: IconButton(
                               tooltip: 'حذف از فهرست',
-                              onPressed: () {
-                                setDialogState(
-                                  () => selectedImages.removeAt(entry.key),
-                                );
-                              },
-                              icon: const Icon(
-                                Icons.close,
-                                color: Colors.red,
+                              onPressed: () => setDialogState(
+                                () => selectedImages.removeAt(entry.key),
                               ),
+                              icon: const Icon(Icons.close, color: Colors.red),
                             ),
                           ),
                         );
@@ -2380,24 +2406,30 @@ class _HonorsPageState extends State<HonorsPage> {
         if (mounted) showMessage(context, 'عنوان را وارد کنید.');
       } else {
         setState(() => saving = true);
-        final ref = id == null ? db.collection('honors').doc() : db.collection('honors').doc(id);
-        final newlyUploadedPaths = <String>[];
         try {
           final images = List<Map<String, dynamic>>.from(oldImages);
+          var totalBytes = 0;
+          for (final image in images) {
+            totalBytes += readText(image['base64']).length;
+          }
           for (final file in selectedImages) {
-            final path = 'honors/${ref.id}/${DateTime.now().microsecondsSinceEpoch}_${file.name}';
-            final storageRef = FirebaseStorage.instance.ref().child(path);
             final bytes = await file.readAsBytes();
-            final task = storageRef.putData(
-              bytes,
-              SettableMetadata(contentType: _imageContentType(file.name)),
-            );
-            final uploaded = await task;
-            final url = await uploaded.ref.getDownloadURL();
-            newlyUploadedPaths.add(path);
-            images.add({'url': url, 'storagePath': path});
+            if (bytes.isEmpty || bytes.length > 300 * 1024) {
+              throw Exception('هر عکس باید کمتر از ۳۰۰ کیلوبایت باشد.');
+            }
+            totalBytes += base64Encode(bytes).length;
+            if (totalBytes > 700 * 1024) {
+              throw Exception('حجم کل عکس‌های این مجوز زیاد است؛ چند عکس را حذف کنید.');
+            }
+            images.add({
+              'base64': base64Encode(bytes),
+              'name': file.name,
+            });
           }
 
+          final ref = id == null
+              ? db.collection('honors').doc()
+              : db.collection('honors').doc(id);
           await ref.set({
             'title': title.text.trim(),
             'description': description.text.trim(),
@@ -2405,23 +2437,9 @@ class _HonorsPageState extends State<HonorsPage> {
             'updatedAt': FieldValue.serverTimestamp(),
             if (id == null) 'createdAt': FieldValue.serverTimestamp(),
           }, SetOptions(merge: true));
-
-          for (final image in removedOldImages) {
-            final path = readText(image['storagePath']);
-            if (path.isNotEmpty) {
-              try {
-                await FirebaseStorage.instance.ref().child(path).delete();
-              } catch (_) {}
-            }
-          }
           if (mounted) showMessage(context, 'اطلاعات افتخار یا مجوز ذخیره شد.');
         } catch (e) {
-          for (final path in newlyUploadedPaths) {
-            try {
-              await FirebaseStorage.instance.ref().child(path).delete();
-            } catch (_) {}
-          }
-          if (mounted) showMessage(context, 'خطا در ذخیره افتخار یا مجوز: $e');
+          if (mounted) showMessage(context, 'خطا در ذخیره: $e');
         } finally {
           if (mounted) setState(() => saving = false);
         }
@@ -2453,20 +2471,7 @@ class _HonorsPageState extends State<HonorsPage> {
       ),
     );
     if (confirmed != true) return;
-
     try {
-      final images = (doc.data()['images'] as List? ?? [])
-          .whereType<Map>()
-          .map((item) => Map<String, dynamic>.from(item))
-          .toList();
-      for (final image in images) {
-        final path = readText(image['storagePath']);
-        if (path.isNotEmpty) {
-          try {
-            await FirebaseStorage.instance.ref().child(path).delete();
-          } catch (_) {}
-        }
-      }
       await doc.reference.delete();
       if (mounted) showMessage(context, 'مورد انتخاب‌شده حذف شد.');
     } catch (e) {
@@ -2572,24 +2577,12 @@ class _HonorsPageState extends State<HonorsPage> {
                                     separatorBuilder: (_, __) =>
                                         const SizedBox(width: 8),
                                     itemBuilder: (context, index) {
-                                      final url = readText(images[index]['url']);
                                       return ClipRRect(
                                         borderRadius: BorderRadius.circular(10),
-                                        child: url.isEmpty
-                                            ? const SizedBox(
-                                                width: 120,
-                                                child: Icon(Icons.broken_image),
-                                              )
-                                            : Image.network(
-                                                url,
-                                                width: 120,
-                                                fit: BoxFit.cover,
-                                                errorBuilder: (_, __, ___) =>
-                                                    const SizedBox(
-                                                  width: 120,
-                                                  child: Icon(Icons.broken_image),
-                                                ),
-                                              ),
+                                        child: _imageWidget(
+                                          images[index],
+                                          width: 120,
+                                        ),
                                       );
                                     },
                                   ),
