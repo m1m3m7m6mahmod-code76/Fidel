@@ -34,40 +34,39 @@ class ProductImageWidget extends StatelessWidget {
       builder: (context, snapshot) {
         if (snapshot.hasData && snapshot.data!.docs.isNotEmpty) {
           final docs = [...snapshot.data!.docs];
-
           docs.sort((a, b) {
-            final aPrimary = a.data()['isPrimary'] == true ? 0 : 1;
-            final bPrimary = b.data()['isPrimary'] == true ? 0 : 1;
-
-            if (aPrimary != bPrimary) {
-              return aPrimary.compareTo(bPrimary);
-            }
-
-            return (a.data()['sortOrder'] ?? 0)
-                .compareTo(b.data()['sortOrder'] ?? 0);
+            final ap = a.data()['isPrimary'] == true ? 0 : 1;
+            final bp = b.data()['isPrimary'] == true ? 0 : 1;
+            if (ap != bp) return ap.compareTo(bp);
+            return ((a.data()['sortOrder'] ?? 0) as num)
+                .compareTo((b.data()['sortOrder'] ?? 0) as num);
           });
 
-          final encoded = docs.first.data()['base64']?.toString() ?? '';
-
-          if (encoded.isNotEmpty) {
+          final validImages = <Uint8List>[];
+          for (final doc in docs) {
+            final encoded = doc.data()['base64']?.toString() ?? '';
+            if (encoded.isEmpty) continue;
             try {
-              return _showImage(base64Decode(encoded));
+              validImages.add(base64Decode(encoded));
             } catch (_) {}
+          }
+          if (validImages.isNotEmpty) {
+            return _SwipeProductImages(images: validImages);
           }
         }
 
         return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
           stream: _db.collection('product_images').doc(productId).snapshots(),
           builder: (context, oldSnapshot) {
-            final data = oldSnapshot.data?.data() ?? {};
-            final oldBase64 = data['base64']?.toString() ?? '';
-
+            final oldBase64 =
+                oldSnapshot.data?.data()?['base64']?.toString() ?? '';
             if (oldBase64.isNotEmpty) {
               try {
-                return _showImage(base64Decode(oldBase64));
+                return _SwipeProductImages(
+                  images: [base64Decode(oldBase64)],
+                );
               } catch (_) {}
             }
-
             return _placeholder();
           },
         );
@@ -75,31 +74,86 @@ class ProductImageWidget extends StatelessWidget {
     );
   }
 
-  Widget _showImage(Uint8List bytes) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(12),
-      child: Image.memory(
-        bytes,
-        fit: BoxFit.cover,
-        width: double.infinity,
-        height: double.infinity,
-        errorBuilder: (_, __, ___) => _placeholder(),
-      ),
-    );
-  }
-
   Widget _placeholder() {
     return Container(
-      width: double.infinity,
-      height: double.infinity,
       decoration: BoxDecoration(
         color: Colors.grey.shade100,
         borderRadius: BorderRadius.circular(12),
       ),
-      child: const Icon(
-        Icons.image_outlined,
-        color: Colors.grey,
-        size: 38,
+      alignment: Alignment.center,
+      child: const Icon(Icons.image_outlined, color: Colors.grey, size: 38),
+    );
+  }
+}
+
+class _SwipeProductImages extends StatefulWidget {
+  final List<Uint8List> images;
+  const _SwipeProductImages({required this.images});
+
+  @override
+  State<_SwipeProductImages> createState() => _SwipeProductImagesState();
+}
+
+class _SwipeProductImagesState extends State<_SwipeProductImages> {
+  final PageController _controller = PageController();
+  int _index = 0;
+
+  @override
+  void didUpdateWidget(covariant _SwipeProductImages oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_index >= widget.images.length) _index = 0;
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          PageView.builder(
+            controller: _controller,
+            itemCount: widget.images.length,
+            onPageChanged: (i) => setState(() => _index = i),
+            itemBuilder: (context, index) => Image.memory(
+              widget.images[index],
+              fit: BoxFit.contain,
+              errorBuilder: (_, __, ___) =>
+                  const Icon(Icons.broken_image_outlined),
+            ),
+          ),
+          if (widget.images.length > 1)
+            Positioned(
+              bottom: 3,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '${_index + 1}/${widget.images.length}',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 10,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -390,7 +444,7 @@ class _ProductImageEditorDialogState
 
     return Image.memory(
       bytes,
-      fit: BoxFit.cover,
+      fit: BoxFit.contain,
       errorBuilder: (_, __, ___) =>
           const Icon(Icons.broken_image_outlined),
     );
