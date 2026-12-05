@@ -17,6 +17,15 @@ final db = FirebaseFirestore.instance;
 final auth = FirebaseAuth.instance;
 const List<int> productSizes = [70, 80, 90, 120, 140, 160, 180];
 
+const String _supabaseProjectUrl =
+    'https://witawgyxxdxrodaslvbd.supabase.co';
+const String _supabasePublishableKey =
+    'sb_publishable_vFdq-ETCMyUOG1bi1QhqEg_WBpp0qhd';
+const String _videoManagerFunctionUrl =
+    '$_supabaseProjectUrl/functions/v1/fidel-video-manager';
+const String _videoBucket = 'fidel-videos';
+const int _maxVideoBytes = 50 * 1024 * 1024;
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
@@ -847,26 +856,33 @@ class _ProductManagementPageState extends State<ProductManagementPage> {
                   return Card(
                     child: ExpansionTile(
                       leading: SizedBox(
-                        width: 76,
-                        height: 76,
+                        width: 54,
+                        height: 68,
                         child: ProductImageWidget(productId: doc.id),
                       ),
-                      title: Text(
-                        name,
+                      title: Directionality(
                         textDirection: TextDirection.rtl,
-                        textAlign: TextAlign.right,
-                        softWrap: true,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 15,
-                          height: 1.5,
+                        child: SizedBox(
+                          width: double.infinity,
+                          child: Text(
+                            name,
+                            textAlign: TextAlign.right,
+                            softWrap: true,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
+                              height: 1.5,
+                            ),
+                          ),
                         ),
                       ),
                       subtitle: Text(
                         '${category == 'PLUS' ? 'پلاس' : 'اکونومی'}'
                         '${best ? '  ★ پرفروش' : ''}',
+                        textDirection: TextDirection.rtl,
+                        textAlign: TextAlign.right,
                       ),
                       children: [
                         Padding(
@@ -1123,6 +1139,8 @@ class _ProductEditorDialogState extends State<ProductEditorDialog> {
         controller: controller,
         maxLines: lines,
         keyboardType: keyboardType,
+        textDirection: TextDirection.rtl,
+        textAlign: TextAlign.right,
         decoration: InputDecoration(labelText: label),
       ),
     );
@@ -1894,6 +1912,78 @@ class _VideosPageState extends State<VideosPage> {
     }
   }
 
+  Future<String> _firebaseAdminToken() async {
+    final user = auth.currentUser;
+    if (user == null || user.uid != adminUid) {
+      throw Exception('فقط مدیر برنامه اجازه مدیریت ویدئوها را دارد.');
+    }
+    final token = await user.getIdToken(true);
+    if (token == null || token.isEmpty) {
+      throw Exception('دریافت مجوز مدیر ناموفق بود. دوباره وارد پنل شوید.');
+    }
+    return token;
+  }
+
+  Future<Map<String, dynamic>> _callVideoManager(
+    Map<String, dynamic> body,
+  ) async {
+    final token = await _firebaseAdminToken();
+    final client = HttpClient();
+    try {
+      final request = await client.postUrl(Uri.parse(_videoManagerFunctionUrl));
+      request.headers.set('apikey', _supabasePublishableKey);
+      request.headers.set('Authorization', 'Bearer $token');
+      request.headers.set('Content-Type', 'application/json');
+      request.add(utf8.encode(jsonEncode(body)));
+      final response = await request.close();
+      final responseText = await response.transform(utf8.decoder).join();
+      Map<String, dynamic> decoded = {};
+      try {
+        final value = jsonDecode(responseText);
+        if (value is Map<String, dynamic>) decoded = value;
+      } catch (_) {}
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw Exception(
+          readText(decoded['error'], 'خطای سرور ویدئو (${response.statusCode})'),
+        );
+      }
+      return decoded;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  String _encodeStoragePath(String path) =>
+      path.split('/').map(Uri.encodeComponent).join('/');
+
+  Future<void> _deleteSupabaseVideo(String path) async {
+    if (path.isEmpty || path.contains('..') || path.startsWith('/')) return;
+    await _callVideoManager({'action': 'delete', 'path': path});
+  }
+
+  String _supabasePublicVideoUrl(String path) =>
+      '$_supabaseProjectUrl/storage/v1/object/public/'
+      '$_videoBucket/${_encodeStoragePath(path)}';
+
+  Future<void> _deletePreviousVideo(
+    Map<String, dynamic>? old,
+    String newPath,
+  ) async {
+    if (old == null) return;
+    final oldPath = readText(old['storagePath']);
+    if (oldPath.isEmpty || oldPath == newPath) return;
+    try {
+      if (readText(old['storageProvider']) == 'supabase') {
+        await _deleteSupabaseVideo(oldPath);
+      } else {
+        // فایل‌های قدیمی Firebase هنگام جایگزینی، پاک‌سازی می‌شوند.
+        await FirebaseStorage.instance.ref().child(oldPath).delete();
+      }
+    } catch (_) {
+      // پاک‌سازی فایل قبلی نباید ذخیره ویدئوی جدید را ناموفق کند.
+    }
+  }
+
   Future<void> _saveVideo({
     String? id,
     Map<String, dynamic>? old,
@@ -1917,45 +2007,56 @@ class _VideosPageState extends State<VideosPage> {
 
       String videoUrl = readText(old?['url']);
       String storagePath = readText(old?['storagePath']);
+      String storageProvider = readText(old?['storageProvider']);
 
       if (selectedVideo != null) {
+        final contentType = _videoContentType(selectedVideo.name);
+        final signed = await _callVideoManager({
+          'action': 'create-upload',
+          'filename': selectedVideo.name,
+          'contentType': contentType,
+        });
+        final path = readText(signed['path']);
+        final uploadToken = readText(signed['token']);
+        if (path.isEmpty || uploadToken.isEmpty) {
+          throw Exception('نشانی امن آپلود از سرور دریافت نشد.');
+        }
+        newStoragePath = path;
+
         final file = File(selectedVideo.path);
         if (!await file.exists()) {
           throw Exception('فایل انتخاب‌شده پیدا نشد.');
         }
-
-        final extension = selectedVideo.name.contains('.')
-            ? selectedVideo.name.split('.').last.toLowerCase()
-            : 'mp4';
-
-        final uniqueName =
-            '${DateTime.now().millisecondsSinceEpoch}_${docRef.id}.$extension';
-
-        final storageRef =
-            FirebaseStorage.instance.ref().child('videos/$uniqueName');
-
-        newStoragePath = storageRef.fullPath;
-
-        final task = storageRef.putFile(
-          file,
-          SettableMetadata(
-            contentType: _videoContentType(selectedVideo.name),
-          ),
-        );
-
-        task.snapshotEvents.listen((event) {
-          if (!mounted) return;
-          if (event.totalBytes > 0) {
-            setState(() {
-              uploadProgress =
-                  event.bytesTransferred / event.totalBytes;
-            });
+        final length = await file.length();
+        if (length <= 0) throw Exception('فایل ویدئو خالی است.');
+        if (length > _maxVideoBytes) {
+          throw Exception('حجم ویدئو نباید بیشتر از ۵۰ مگابایت باشد.');
+        }
+        final bytes = await file.readAsBytes();
+        final uri = Uri.parse(
+          '$_supabaseProjectUrl/storage/v1/object/upload/sign/'
+          '$_videoBucket/${_encodeStoragePath(path)}',
+        ).replace(queryParameters: {'token': uploadToken});
+        final client = HttpClient();
+        try {
+          final request = await client.putUrl(uri);
+          request.headers.set('apikey', _supabasePublishableKey);
+          request.headers.set('Content-Type', contentType);
+          request.headers.set('Content-Length', bytes.length);
+          request.add(bytes);
+          if (mounted) setState(() => uploadProgress = 0.35);
+          final response = await request.close();
+          final responseText = await response.transform(utf8.decoder).join();
+          if (response.statusCode < 200 || response.statusCode >= 300) {
+            throw Exception('آپلود ویدئو ناموفق بود: $responseText');
           }
-        });
-
-        await task;
-        videoUrl = await storageRef.getDownloadURL();
-        storagePath = storageRef.fullPath;
+        } finally {
+          client.close(force: true);
+        }
+        if (mounted) setState(() => uploadProgress = 0.85);
+        videoUrl = _supabasePublicVideoUrl(path);
+        storagePath = path;
+        storageProvider = 'supabase';
       }
 
       await docRef.set({
@@ -1963,36 +2064,22 @@ class _VideosPageState extends State<VideosPage> {
         'description': description,
         'url': videoUrl,
         'storagePath': storagePath,
+        'storageProvider': storageProvider,
         'updatedAt': FieldValue.serverTimestamp(),
         if (id == null) 'createdAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
 
-      // بعد از ذخیره موفق اطلاعات جدید، فایل قبلی حذف می‌شود.
-      final oldPath = readText(old?['storagePath']);
-      if (selectedVideo != null &&
-          oldPath.isNotEmpty &&
-          oldPath != newStoragePath) {
-        try {
-          await FirebaseStorage.instance.ref().child(oldPath).delete();
-        } catch (_) {
-          // خطای حذف فایل قبلی، اطلاعات ویدئوی جدید را خراب نمی‌کند.
-        }
+      if (selectedVideo != null) {
+        await _deletePreviousVideo(old, newStoragePath ?? '');
       }
-
       if (mounted) showMessage(context, 'ویدئو با موفقیت ذخیره شد.');
     } catch (e) {
-      // اگر ثبت اطلاعات شکست خورد، فایل تازه آپلودشده پاک می‌شود.
       if (newStoragePath != null) {
         try {
-          await FirebaseStorage.instance
-              .ref()
-              .child(newStoragePath)
-              .delete();
+          await _deleteSupabaseVideo(newStoragePath);
         } catch (_) {}
       }
-      if (mounted) {
-        showMessage(context, 'خطا در ذخیره ویدئو: $e');
-      }
+      if (mounted) showMessage(context, 'خطا در ذخیره ویدئو: $e');
     } finally {
       if (mounted) {
         setState(() {
@@ -2027,15 +2114,19 @@ class _VideosPageState extends State<VideosPage> {
     if (yes != true) return;
 
     try {
-      final path = readText(doc.data()['storagePath']);
+      final data = doc.data();
+      final path = readText(data['storagePath']);
       if (path.isNotEmpty) {
-        try {
-          await FirebaseStorage.instance.ref().child(path).delete();
-        } on FirebaseException catch (e) {
-          if (e.code != 'object-not-found') rethrow;
+        if (readText(data['storageProvider']) == 'supabase') {
+          await _deleteSupabaseVideo(path);
+        } else {
+          try {
+            await FirebaseStorage.instance.ref().child(path).delete();
+          } on FirebaseException catch (e) {
+            if (e.code != 'object-not-found') rethrow;
+          }
         }
       }
-
       await doc.reference.delete();
       if (mounted) showMessage(context, 'ویدئو حذف شد.');
     } catch (e) {
