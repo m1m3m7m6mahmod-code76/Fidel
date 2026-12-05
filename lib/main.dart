@@ -315,6 +315,37 @@ class _LoginPageState extends State<LoginPage> {
                       ),
                     ),
                     const SizedBox(height: 22),
+                    Card(
+                      color: Colors.amber.shade50,
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'اطلاعات تشخیصی ورود',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'پروژه Firebase: ${Firebase.app().options.projectId ?? 'نامشخص'}',
+                            ),
+                            Text(
+                              'وضعیت حساب: ${auth.currentUser == null ? 'هیچ حسابی بازیابی نشده' : 'حساب بازیابی شده'}',
+                            ),
+                            Text(
+                              'UID: ${auth.currentUser?.uid ?? 'null'}',
+                              textDirection: TextDirection.ltr,
+                            ),
+                            Text(
+                              'ایمیل: ${auth.currentUser?.email ?? 'null'}',
+                              textDirection: TextDirection.ltr,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
                     TextField(
                       controller: email,
                       keyboardType: TextInputType.emailAddress,
