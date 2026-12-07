@@ -422,14 +422,17 @@ class AdminHomePage extends StatefulWidget {
 class _AdminHomePageState extends State<AdminHomePage> {
   int selectedIndex = 0;
 
-  final pages = const [
-    DashboardPage(),
-    ProductManagementPage(),
-    BestSellersPage(),
-    BranchesPage(),
-    ContactSettingsPage(),
-    VideosPage(),
-    HonorsPage(),
+  late final List<Widget> pages = [
+    DashboardPage(
+      onNavigate: (index) => setState(() => selectedIndex = index),
+    ),
+    const ProductManagementPage(),
+    const BestSellersPage(),
+    const BranchesPage(),
+    const ContactSettingsPage(),
+    const VideosPage(),
+    const HonorsPage(),
+    const AboutFidelPage(),
   ];
 
   final titles = const [
@@ -440,6 +443,7 @@ class _AdminHomePageState extends State<AdminHomePage> {
     'راه‌های ارتباطی',
     'ویدئوهای فیدل',
     'افتخارات و مجوزها',
+    'معرفی فیدل',
   ];
 
   Future<void> _editSlogan() async {
@@ -556,6 +560,11 @@ class _AdminHomePageState extends State<AdminHomePage> {
             selectedIcon: Icon(Icons.workspace_premium),
             label: 'افتخارات',
           ),
+          NavigationDestination(
+            icon: Icon(Icons.business_outlined),
+            selectedIcon: Icon(Icons.business),
+            label: 'معرفی',
+          ),
         ],
       ),
     );
@@ -563,34 +572,66 @@ class _AdminHomePageState extends State<AdminHomePage> {
 }
 
 class DashboardPage extends StatelessWidget {
-  const DashboardPage({super.key});
+  final ValueChanged<int> onNavigate;
 
-  Widget _stat(String title, IconData icon, Stream<int> stream) {
+  const DashboardPage({super.key, required this.onNavigate});
+
+  Widget _stat(
+    BuildContext context,
+    String title,
+    IconData icon,
+    Stream<int> stream,
+    int destination,
+  ) {
     return StreamBuilder<int>(
       stream: stream,
       builder: (context, snapshot) {
         return Card(
-          child: Padding(
-            padding: const EdgeInsets.all(15),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(icon, color: fidelBlue, size: 28),
-                const SizedBox(height: 12),
-                Text(
-                  snapshot.hasData ? '${snapshot.data}' : '—',
-                  style: const TextStyle(
-                    fontSize: 26,
-                    fontWeight: FontWeight.bold,
-                    color: fidelBlue,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => onNavigate(destination),
+            child: Padding(
+              padding: const EdgeInsets.all(15),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(icon, color: fidelBlue, size: 28),
+                  const SizedBox(height: 12),
+                  Text(
+                    snapshot.hasData ? '${snapshot.data}' : '—',
+                    style: const TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.bold,
+                      color: fidelBlue,
+                    ),
                   ),
-                ),
-                Text(title),
-              ],
+                  Text(title),
+                ],
+              ),
             ),
           ),
         );
       },
+    );
+  }
+
+  Widget _feature({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required int destination,
+    Color color = fidelBlue,
+  }) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        leading: Icon(icon, color: color, size: 28),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
+        subtitle: Text(subtitle),
+        trailing: const Icon(Icons.chevron_left),
+        onTap: () => onNavigate(destination),
+      ),
     );
   }
 
@@ -644,16 +685,21 @@ class DashboardPage extends StatelessWidget {
           childAspectRatio: 1.5,
           children: [
             _stat(
+              context,
               'تعداد محصولات',
               Icons.inventory_2,
               db.collection('products').snapshots().map((s) => s.size),
+              1,
             ),
             _stat(
+              context,
               'تعداد شعب',
               Icons.store,
               db.collection('branches').snapshots().map((s) => s.size),
+              3,
             ),
             _stat(
+              context,
               'پرفروش‌ها',
               Icons.star,
               db
@@ -661,11 +707,14 @@ class DashboardPage extends StatelessWidget {
                   .where('isBestseller', isEqualTo: true)
                   .snapshots()
                   .map((s) => s.size),
+              2,
             ),
             _stat(
+              context,
               'راه‌های ارتباطی',
               Icons.link,
               db.collection('contact_settings').snapshots().map((s) => s.size),
+              4,
             ),
           ],
         ),
@@ -679,27 +728,336 @@ class DashboardPage extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
-        const Card(
-          child: ListTile(
-            leading: Icon(Icons.inventory_2, color: fidelBlue),
-            title: Text('مدیریت محصولات'),
-            subtitle: Text('ثبت، ویرایش، قیمت، موجودی و تصویر محصولات'),
-          ),
+        _feature(
+          icon: Icons.inventory_2,
+          title: 'مدیریت محصولات',
+          subtitle: 'ثبت، ویرایش، قیمت، موجودی و تصویر محصولات',
+          destination: 1,
         ),
-        const Card(
-          child: ListTile(
-            leading: Icon(Icons.star, color: fidelGold),
-            title: Text('پرفروش‌ترین‌ها'),
-            subtitle: Text('انتخاب و مرتب‌سازی مستقل محصولات پرفروش'),
-          ),
+        _feature(
+          icon: Icons.star,
+          title: 'پرفروش‌ترین‌ها',
+          subtitle: 'انتخاب و مرتب‌سازی مستقل محصولات پرفروش',
+          destination: 2,
+          color: fidelGold,
         ),
-        const Card(
-          child: ListTile(
-            leading: Icon(Icons.store, color: fidelBlue),
-            title: Text('مدیریت شعب'),
-            subtitle: Text('ثبت و ویرایش اطلاعات شعب و نمایندگی‌ها'),
-          ),
+        _feature(
+          icon: Icons.store,
+          title: 'مدیریت شعب',
+          subtitle: 'ثبت و ویرایش اطلاعات شعب و نمایندگی‌ها',
+          destination: 3,
         ),
+        _feature(
+          icon: Icons.contact_phone,
+          title: 'راه‌های ارتباطی',
+          subtitle: 'مدیریت شماره‌ها و لینک شبکه‌های اجتماعی',
+          destination: 4,
+        ),
+        _feature(
+          icon: Icons.video_library,
+          title: 'ویدئوهای فیدل',
+          subtitle: 'افزودن و مدیریت ویدئوهای مجموعه',
+          destination: 5,
+        ),
+        _feature(
+          icon: Icons.workspace_premium,
+          title: 'افتخارات و مجوزها',
+          subtitle: 'مدیریت تصاویر افتخارات، مجوزها و گواهی‌ها',
+          destination: 6,
+          color: fidelGold,
+        ),
+        _feature(
+          icon: Icons.business,
+          title: 'معرفی شرکت فیدل',
+          subtitle: 'ویرایش متن معرفی، سابقه مجموعه و تصاویر شرکت',
+          destination: 7,
+          color: fidelGold,
+        ),
+      ],
+    );
+  }
+}
+
+// -------------------- معرفی شرکت فیدل --------------------
+
+class AboutFidelPage extends StatefulWidget {
+  const AboutFidelPage({super.key});
+
+  @override
+  State<AboutFidelPage> createState() => _AboutFidelPageState();
+}
+
+class _AboutFidelPageState extends State<AboutFidelPage> {
+  final _titleController = TextEditingController();
+  final _introController = TextEditingController();
+  final _historyController = TextEditingController();
+  final _productsController = TextEditingController();
+  final List<String> _images = [];
+  bool _loading = true;
+  bool _saving = false;
+  bool _loaded = false;
+
+  DocumentReference<Map<String, dynamic>> get _settings =>
+      db.collection('app_settings').doc('main');
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAbout();
+  }
+
+  Future<void> _loadAbout() async {
+    try {
+      final snapshot = await _settings.get();
+      final data = snapshot.data() ?? <String, dynamic>{};
+      _titleController.text = readText(data['aboutTitle'], 'درباره شرکت فیدل');
+      _introController.text = readText(data['aboutDescription']);
+      _historyController.text = readText(data['aboutHistory']);
+      _productsController.text = readText(data['aboutProducts']);
+      _images
+        ..clear()
+        ..addAll((data['aboutImages'] as List? ?? [])
+            .map((item) => readText(item))
+            .where((item) => item.isNotEmpty));
+      _loaded = true;
+    } catch (e) {
+      if (mounted) showMessage(context, 'دریافت اطلاعات معرفی ناموفق بود: $e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _addImages() async {
+    try {
+      final picked = await ImagePicker().pickMultiImage(imageQuality: 82);
+      if (picked.isEmpty) return;
+      setState(() => _saving = true);
+      for (final image in picked) {
+        final file = File(image.path);
+        final stamp = DateTime.now().microsecondsSinceEpoch;
+        final name = image.name.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+        final ref = FirebaseStorage.instance
+            .ref()
+            .child('about_fidel/${stamp}_$name');
+        await ref.putFile(file);
+        final url = await ref.getDownloadURL();
+        _images.add(url);
+      }
+      if (mounted) {
+        setState(() {});
+        showMessage(context, 'تصاویر انتخاب‌شده بارگذاری شدند؛ برای ثبت نهایی ذخیره را بزنید.');
+      }
+    } catch (e) {
+      if (mounted) showMessage(context, 'بارگذاری تصویر ناموفق بود: $e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _removeImage(int index) async {
+    final url = _images[index];
+    setState(() => _images.removeAt(index));
+    try {
+      await FirebaseStorage.instance.refFromURL(url).delete();
+    } catch (_) {
+      // حذف از فهرست معرفی انجام می‌شود؛ اگر فایل قدیمی باشد، خطای Storage نادیده گرفته می‌شود.
+    }
+  }
+
+  Future<void> _save() async {
+    if (_titleController.text.trim().isEmpty) {
+      showMessage(context, 'عنوان صفحه معرفی را وارد کنید.');
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await _settings.set({
+        'aboutTitle': _titleController.text.trim(),
+        'aboutDescription': _introController.text.trim(),
+        'aboutHistory': _historyController.text.trim(),
+        'aboutProducts': _productsController.text.trim(),
+        'aboutImages': _images,
+        'aboutUpdatedAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      if (mounted) showMessage(context, 'اطلاعات معرفی فیدل ذخیره شد.');
+    } catch (e) {
+      if (mounted) showMessage(context, 'ذخیره اطلاعات ناموفق بود: $e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _introController.dispose();
+    _historyController.dispose();
+    _productsController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (!_loaded) {
+      return Center(
+        child: ElevatedButton(
+          onPressed: _loadAbout,
+          child: const Text('تلاش دوباره برای دریافت اطلاعات'),
+        ),
+      );
+    }
+    return Stack(
+      children: [
+        ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: fidelBlue,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.business, color: fidelGold, size: 34),
+                  SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'معرفی شرکت فیدل',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            const Text(
+              'متن‌ها و تصاویر این بخش در app_settings/main ذخیره می‌شوند تا اپ مشتری در مرحله تکمیل بتواند از همین اطلاعات استفاده کند.',
+              style: TextStyle(color: Colors.black54, height: 1.7),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _titleController,
+              decoration: const InputDecoration(labelText: 'عنوان صفحه معرفی'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _introController,
+              minLines: 4,
+              maxLines: 8,
+              decoration: const InputDecoration(
+                labelText: 'متن اصلی معرفی شرکت',
+                hintText: 'درباره فیدل، فعالیت و ویژگی‌های مجموعه بنویسید...',
+                alignLabelWithHint: true,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _historyController,
+              minLines: 3,
+              maxLines: 6,
+              decoration: const InputDecoration(
+                labelText: 'سابقه و تجربه مجموعه',
+                hintText: 'برای مثال: حدود ۲۸ سال تجربه در تولید تشک...',
+                alignLabelWithHint: true,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _productsController,
+              minLines: 3,
+              maxLines: 6,
+              decoration: const InputDecoration(
+                labelText: 'درباره محصولات و کیفیت فیدل',
+                hintText: 'توضیحات مربوط به محصولات، مواد اولیه، ضمانت و کیفیت...',
+                alignLabelWithHint: true,
+              ),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'تصاویر معرفی شرکت',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.bold,
+                      color: fidelBlue,
+                    ),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _saving ? null : _addImages,
+                  icon: const Icon(Icons.add_photo_alternate_outlined),
+                  label: const Text('افزودن عکس'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (_images.isEmpty)
+              const Card(
+                child: Padding(
+                  padding: EdgeInsets.all(22),
+                  child: Center(child: Text('هنوز تصویری برای معرفی ثبت نشده است.')),
+                ),
+              )
+            else
+              ..._images.asMap().entries.map((entry) {
+                return Card(
+                  child: ListTile(
+                    contentPadding: const EdgeInsets.all(8),
+                    leading: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.network(
+                        entry.value,
+                        width: 76,
+                        height: 76,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const SizedBox(
+                          width: 76,
+                          height: 76,
+                          child: Icon(Icons.broken_image_outlined),
+                        ),
+                      ),
+                    ),
+                    title: Text('تصویر ${entry.key + 1}'),
+                    subtitle: const Text('تصویر صفحه معرفی فیدل'),
+                    trailing: IconButton(
+                      tooltip: 'حذف تصویر',
+                      onPressed: _saving ? null : () => _removeImage(entry.key),
+                      icon: const Icon(Icons.delete_outline, color: Colors.red),
+                    ),
+                  ),
+                );
+              }),
+            const SizedBox(height: 18),
+            FilledButton.icon(
+              onPressed: _saving ? null : _save,
+              icon: const Icon(Icons.save_outlined),
+              label: const Text('ذخیره اطلاعات معرفی'),
+              style: FilledButton.styleFrom(
+                backgroundColor: fidelBlue,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+              ),
+            ),
+            const SizedBox(height: 30),
+          ],
+        ),
+        if (_saving)
+          Positioned.fill(
+            child: Container(
+              color: Colors.black26,
+              child: const Center(child: CircularProgressIndicator()),
+            ),
+          ),
       ],
     );
   }
