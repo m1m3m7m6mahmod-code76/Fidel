@@ -792,7 +792,10 @@ class _AboutFidelPageState extends State<AboutFidelPage> {
   final _introController = TextEditingController();
   final _historyController = TextEditingController();
   final _productsController = TextEditingController();
+
   final List<String> _images = [];
+  final List<String> _pendingDeleteImages = [];
+
   bool _loading = true;
   bool _saving = false;
   bool _loaded = false;
@@ -810,79 +813,183 @@ class _AboutFidelPageState extends State<AboutFidelPage> {
     try {
       final snapshot = await _settings.get();
       final data = snapshot.data() ?? <String, dynamic>{};
-      _titleController.text = readText(data['aboutTitle'], 'درباره شرکت فیدل');
+
+      _titleController.text =
+          readText(data['aboutTitle'], 'درباره شرکت فیدل');
       _introController.text = readText(data['aboutDescription']);
       _historyController.text = readText(data['aboutHistory']);
       _productsController.text = readText(data['aboutProducts']);
+
+      final savedImages = data['aboutImages'];
       _images
         ..clear()
-        ..addAll((data['aboutImages'] as List? ?? [])
-            .map((item) => readText(item))
-            .where((item) => item.isNotEmpty));
+        ..addAll(
+          savedImages is List
+              ? savedImages
+                  .map((item) => readText(item).trim())
+                  .where((item) => item.isNotEmpty)
+              : <String>[],
+        );
+
       _loaded = true;
     } catch (e) {
-      if (mounted) showMessage(context, 'دریافت اطلاعات معرفی ناموفق بود: $e');
+      if (mounted) {
+        showMessage(context, 'دریافت اطلاعات معرفی ناموفق بود: $e');
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
   Future<void> _addImages() async {
+    if (_saving) return;
+
     try {
-      final picked = await ImagePicker().pickMultiImage(imageQuality: 82);
-      if (picked.isEmpty) return;
+      final picked = await ImagePicker().pickMultiImage(
+        imageQuality: 82,
+        limit: 20,
+      );
+      if (picked.isEmpty || !mounted) return;
+
       setState(() => _saving = true);
-      for (final image in picked) {
-        final file = File(image.path);
-        final stamp = DateTime.now().microsecondsSinceEpoch;
-        final name = image.name.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
-        final ref = FirebaseStorage.instance
-            .ref()
-            .child('about_fidel/${stamp}_$name');
-        await ref.putFile(file);
-        final url = await ref.getDownloadURL();
-        _images.add(url);
+
+      final storage = FirebaseStorage.instance;
+      final bucket = Firebase.app().options.storageBucket;
+
+      if (bucket == null || bucket.trim().isEmpty) {
+        throw FirebaseException(
+          plugin: 'firebase_storage',
+          code: 'missing-storage-bucket',
+          message:
+              'آدرس Storage در تنظیمات Firebase پروژه ثبت نشده است. فایل google-services.json باید بررسی شود.',
+        );
       }
+
+      int uploadedCount = 0;
+      final failedNames = <String>[];
+
+      for (var i = 0; i < picked.length; i++) {
+        final image = picked[i];
+
+        try {
+          final file = File(image.path);
+          if (!await file.exists()) {
+            failedNames.add(image.name);
+            continue;
+          }
+
+          final stamp = DateTime.now().microsecondsSinceEpoch;
+          final safeName = image.name.replaceAll(
+            RegExp(r'[^a-zA-Z0-9._-]'),
+            '_',
+          );
+          final path = 'about_fidel/${stamp}_${i}_$safeName';
+          final reference = storage.ref().child(path);
+
+          // آدرس دانلود را از همان مرجعی می‌گیریم که آپلود روی آن انجام شده است.
+          final taskSnapshot = await reference.putFile(file);
+          final downloadUrl = await taskSnapshot.ref.getDownloadURL();
+
+          if (downloadUrl.isNotEmpty) {
+            _images.add(downloadUrl);
+            uploadedCount++;
+          } else {
+            failedNames.add(image.name);
+          }
+        } on FirebaseException catch (e) {
+          failedNames.add('${image.name} (${e.code})');
+        } catch (_) {
+          failedNames.add(image.name);
+        }
+      }
+
+      if (!mounted) return;
+      setState(() {});
+
+      if (failedNames.isEmpty) {
+        showMessage(
+          context,
+          '$uploadedCount تصویر بارگذاری شد. برای ثبت نهایی، ذخیره اطلاعات معرفی را بزن.',
+        );
+      } else {
+        final bucketName = Firebase.app().options.storageBucket ?? 'تنظیم‌نشده';
+        showMessage(
+          context,
+          '$uploadedCount تصویر از ${picked.length} تصویر بارگذاری شد. '
+          'ناموفق: ${failedNames.join('، ')}. '
+          'مخزن فعلی: $bucketName',
+        );
+      }
+    } on FirebaseException catch (e) {
       if (mounted) {
-        setState(() {});
-        showMessage(context, 'تصاویر انتخاب‌شده بارگذاری شدند؛ برای ثبت نهایی ذخیره را بزنید.');
+        showMessage(
+          context,
+          'خطای Firebase Storage: ${e.code} - ${e.message ?? 'بدون توضیح'}',
+        );
       }
     } catch (e) {
-      if (mounted) showMessage(context, 'بارگذاری تصویر ناموفق بود: $e');
+      if (mounted) {
+        showMessage(context, 'انتخاب یا بارگذاری تصاویر ناموفق بود: $e');
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
   }
 
-  Future<void> _removeImage(int index) async {
-    final url = _images[index];
-    setState(() => _images.removeAt(index));
-    try {
-      await FirebaseStorage.instance.refFromURL(url).delete();
-    } catch (_) {
-      // حذف از فهرست معرفی انجام می‌شود؛ اگر فایل قدیمی باشد، خطای Storage نادیده گرفته می‌شود.
-    }
+  void _removeImage(int index) {
+    if (_saving || index < 0 || index >= _images.length) return;
+
+    final url = _images.removeAt(index);
+    _pendingDeleteImages.add(url);
+    setState(() {});
   }
 
   Future<void> _save() async {
+    if (_saving) return;
+
     if (_titleController.text.trim().isEmpty) {
       showMessage(context, 'عنوان صفحه معرفی را وارد کنید.');
       return;
     }
+
     setState(() => _saving = true);
+
     try {
       await _settings.set({
         'aboutTitle': _titleController.text.trim(),
         'aboutDescription': _introController.text.trim(),
         'aboutHistory': _historyController.text.trim(),
         'aboutProducts': _productsController.text.trim(),
-        'aboutImages': _images,
+        'aboutImages': List<String>.from(_images),
         'aboutUpdatedAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
-      if (mounted) showMessage(context, 'اطلاعات معرفی فیدل ذخیره شد.');
+
+      // ابتدا اطلاعات جدید در Firestore ثبت می‌شود؛ سپس فایل‌های حذف‌شده پاک می‌شوند.
+      var cleanupFailed = false;
+      for (final url in _pendingDeleteImages) {
+        try {
+          await FirebaseStorage.instance.refFromURL(url).delete();
+        } on FirebaseException catch (e) {
+          if (e.code != 'object-not-found') cleanupFailed = true;
+        } catch (_) {
+          cleanupFailed = true;
+        }
+      }
+      _pendingDeleteImages.clear();
+
+      if (mounted) {
+        showMessage(
+          context,
+          cleanupFailed
+              ? 'اطلاعات معرفی ذخیره شد؛ اما پاک‌سازی بعضی تصاویر قدیمی کامل نشد.'
+              : 'اطلاعات معرفی فیدل ذخیره شد.',
+        );
+      }
     } catch (e) {
-      if (mounted) showMessage(context, 'ذخیره اطلاعات ناموفق بود: $e');
+      if (mounted) {
+        showMessage(context, 'ذخیره اطلاعات معرفی ناموفق بود: $e');
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -902,6 +1009,7 @@ class _AboutFidelPageState extends State<AboutFidelPage> {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
+
     if (!_loaded) {
       return Center(
         child: ElevatedButton(
@@ -910,6 +1018,7 @@ class _AboutFidelPageState extends State<AboutFidelPage> {
         ),
       );
     }
+
     return Stack(
       children: [
         ListView(
@@ -946,6 +1055,8 @@ class _AboutFidelPageState extends State<AboutFidelPage> {
             const SizedBox(height: 14),
             TextField(
               controller: _titleController,
+              textDirection: TextDirection.rtl,
+              textAlign: TextAlign.right,
               decoration: const InputDecoration(labelText: 'عنوان صفحه معرفی'),
             ),
             const SizedBox(height: 12),
@@ -953,6 +1064,8 @@ class _AboutFidelPageState extends State<AboutFidelPage> {
               controller: _introController,
               minLines: 4,
               maxLines: 8,
+              textDirection: TextDirection.rtl,
+              textAlign: TextAlign.right,
               decoration: const InputDecoration(
                 labelText: 'متن اصلی معرفی شرکت',
                 hintText: 'درباره فیدل، فعالیت و ویژگی‌های مجموعه بنویسید...',
@@ -964,6 +1077,8 @@ class _AboutFidelPageState extends State<AboutFidelPage> {
               controller: _historyController,
               minLines: 3,
               maxLines: 6,
+              textDirection: TextDirection.rtl,
+              textAlign: TextAlign.right,
               decoration: const InputDecoration(
                 labelText: 'سابقه و تجربه مجموعه',
                 hintText: 'برای مثال: حدود ۲۸ سال تجربه در تولید تشک...',
@@ -975,6 +1090,8 @@ class _AboutFidelPageState extends State<AboutFidelPage> {
               controller: _productsController,
               minLines: 3,
               maxLines: 6,
+              textDirection: TextDirection.rtl,
+              textAlign: TextAlign.right,
               decoration: const InputDecoration(
                 labelText: 'درباره محصولات و کیفیت فیدل',
                 hintText: 'توضیحات مربوط به محصولات، مواد اولیه، ضمانت و کیفیت...',
@@ -997,16 +1114,23 @@ class _AboutFidelPageState extends State<AboutFidelPage> {
                 OutlinedButton.icon(
                   onPressed: _saving ? null : _addImages,
                   icon: const Icon(Icons.add_photo_alternate_outlined),
-                  label: const Text('افزودن عکس'),
+                  label: const Text('افزودن چند عکس'),
                 ),
               ],
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'می‌توانی هر بار چند تصویر انتخاب کنی و در دفعات بعد هم عکس‌های بیشتری اضافه کنی.',
+              style: TextStyle(color: Colors.black54, fontSize: 12),
             ),
             const SizedBox(height: 8),
             if (_images.isEmpty)
               const Card(
                 child: Padding(
                   padding: EdgeInsets.all(22),
-                  child: Center(child: Text('هنوز تصویری برای معرفی ثبت نشده است.')),
+                  child: Center(
+                    child: Text('هنوز تصویری برای معرفی ثبت نشده است.'),
+                  ),
                 ),
               )
             else
@@ -1032,8 +1156,12 @@ class _AboutFidelPageState extends State<AboutFidelPage> {
                     subtitle: const Text('تصویر صفحه معرفی فیدل'),
                     trailing: IconButton(
                       tooltip: 'حذف تصویر',
-                      onPressed: _saving ? null : () => _removeImage(entry.key),
-                      icon: const Icon(Icons.delete_outline, color: Colors.red),
+                      onPressed:
+                          _saving ? null : () => _removeImage(entry.key),
+                      icon: const Icon(
+                        Icons.delete_outline,
+                        color: Colors.red,
+                      ),
                     ),
                   ),
                 );
@@ -1062,6 +1190,7 @@ class _AboutFidelPageState extends State<AboutFidelPage> {
     );
   }
 }
+
 
 class ProductManagementPage extends StatefulWidget {
   const ProductManagementPage({super.key});
