@@ -794,7 +794,9 @@ class _AboutFidelPageState extends State<AboutFidelPage> {
   final _productsController = TextEditingController();
 
   final List<String> _images = [];
-  final List<String> _pendingDeleteImages = [];
+  final List<String> _imagePaths = [];
+  final List<String> _pendingDeletePaths = [];
+  final List<String> _newlyUploadedPaths = [];
 
   bool _loading = true;
   bool _saving = false;
@@ -820,16 +822,20 @@ class _AboutFidelPageState extends State<AboutFidelPage> {
       _historyController.text = readText(data['aboutHistory']);
       _productsController.text = readText(data['aboutProducts']);
 
-      final savedImages = data['aboutImages'];
       _images
         ..clear()
-        ..addAll(
-          savedImages is List
-              ? savedImages
-                  .map((item) => readText(item).trim())
-                  .where((item) => item.isNotEmpty)
-              : <String>[],
-        );
+        ..addAll((data['aboutImages'] as List? ?? [])
+            .map((item) => readText(item).trim())
+            .where((item) => item.isNotEmpty));
+
+      _imagePaths
+        ..clear()
+        ..addAll((data['aboutImagePaths'] as List? ?? [])
+            .map((item) => readText(item).trim()));
+
+      while (_imagePaths.length < _images.length) {
+        _imagePaths.add('');
+      }
 
       _loaded = true;
     } catch (e) {
@@ -841,90 +847,182 @@ class _AboutFidelPageState extends State<AboutFidelPage> {
     }
   }
 
+  Future<String> _adminToken() async {
+    final user = auth.currentUser;
+    if (user == null || user.uid != adminUid) {
+      throw Exception('فقط مدیر برنامه اجازه بارگذاری تصاویر را دارد.');
+    }
+
+    final token = await user.getIdToken(true);
+    if (token == null || token.isEmpty) {
+      throw Exception('دریافت مجوز مدیر ناموفق بود. دوباره وارد پنل شوید.');
+    }
+    return token;
+  }
+
+  Future<Map<String, dynamic>> _callImageManager(
+    Map<String, dynamic> body,
+  ) async {
+    final token = await _adminToken();
+    final client = HttpClient();
+
+    try {
+      final request =
+          await client.postUrl(Uri.parse(_videoManagerFunctionUrl));
+      request.headers.set('apikey', _supabasePublishableKey);
+      request.headers.set('Authorization', 'Bearer $token');
+      request.headers.set('Content-Type', 'application/json');
+      request.add(utf8.encode(jsonEncode(body)));
+
+      final response = await request.close();
+      final responseText = await response.transform(utf8.decoder).join();
+
+      Map<String, dynamic> decoded = {};
+      try {
+        final value = jsonDecode(responseText);
+        if (value is Map<String, dynamic>) decoded = value;
+      } catch (_) {}
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw Exception(
+          readText(
+            decoded['error'],
+            'خطای سرور ذخیره تصاویر (${response.statusCode}): $responseText',
+          ),
+        );
+      }
+      return decoded;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  String _encodeImagePath(String path) =>
+      path.split('/').map(Uri.encodeComponent).join('/');
+
+  String _imageContentType(String filename) {
+    final extension = filename.split('.').last.toLowerCase();
+    switch (extension) {
+      case 'png':
+        return 'image/png';
+      case 'webp':
+        return 'image/webp';
+      case 'gif':
+        return 'image/gif';
+      case 'heic':
+        return 'image/heic';
+      case 'heif':
+        return 'image/heif';
+      case 'jpg':
+      case 'jpeg':
+      default:
+        return 'image/jpeg';
+    }
+  }
+
+  String _publicImageUrl(String path) =>
+      '$_supabaseProjectUrl/storage/v1/object/public/'
+      '$_videoBucket/${_encodeImagePath(path)}';
+
+  Future<String> _uploadImageToSupabase(XFile image, int index) async {
+    final file = File(image.path);
+    if (!await file.exists()) {
+      throw Exception('فایل تصویر ${image.name} پیدا نشد.');
+    }
+
+    final length = await file.length();
+    if (length <= 0) throw Exception('فایل تصویر ${image.name} خالی است.');
+    if (length > 15 * 1024 * 1024) {
+      throw Exception('حجم هر تصویر نباید بیشتر از ۱۵ مگابایت باشد.');
+    }
+
+    final contentType = _imageContentType(image.name);
+    final safeName = image.name.replaceAll(
+      RegExp(r'[^a-zA-Z0-9._-]'),
+      '_',
+    );
+    final filename =
+        'about_${DateTime.now().microsecondsSinceEpoch}_${index}_$safeName';
+
+    // همان Edge Function و همان روش آپلود امضاشده بخش ویدئوها استفاده می‌شود.
+    final signed = await _callImageManager({
+      'action': 'create-upload',
+      'filename': filename,
+      'contentType': contentType,
+    });
+
+    final path = readText(signed['path']);
+    final uploadToken = readText(signed['token']);
+    if (path.isEmpty || uploadToken.isEmpty) {
+      throw Exception('نشانی امن آپلود تصویر از سرور دریافت نشد.');
+    }
+
+    final bytes = await file.readAsBytes();
+    final uri = Uri.parse(
+      '$_supabaseProjectUrl/storage/v1/object/upload/sign/'
+      '$_videoBucket/${_encodeImagePath(path)}',
+    ).replace(queryParameters: {'token': uploadToken});
+
+    final client = HttpClient();
+    try {
+      final request = await client.putUrl(uri);
+      request.headers.set('apikey', _supabasePublishableKey);
+      request.headers.set('Content-Type', contentType);
+      request.headers.set('Content-Length', bytes.length);
+      request.add(bytes);
+
+      final response = await request.close();
+      final responseText = await response.transform(utf8.decoder).join();
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw Exception('آپلود تصویر ناموفق بود: $responseText');
+      }
+    } finally {
+      client.close(force: true);
+    }
+
+    _newlyUploadedPaths.add(path);
+    return path;
+  }
+
   Future<void> _addImages() async {
     if (_saving) return;
 
     try {
       final picked = await ImagePicker().pickMultiImage(
         imageQuality: 82,
-        limit: 20,
       );
       if (picked.isEmpty || !mounted) return;
 
       setState(() => _saving = true);
 
-      final storage = FirebaseStorage.instance;
-      final bucket = Firebase.app().options.storageBucket;
-
-      if (bucket == null || bucket.trim().isEmpty) {
-        throw FirebaseException(
-          plugin: 'firebase_storage',
-          code: 'missing-storage-bucket',
-          message:
-              'آدرس Storage در تنظیمات Firebase پروژه ثبت نشده است. فایل google-services.json باید بررسی شود.',
-        );
-      }
-
-      int uploadedCount = 0;
-      final failedNames = <String>[];
+      var uploaded = 0;
+      final failures = <String>[];
 
       for (var i = 0; i < picked.length; i++) {
-        final image = picked[i];
-
         try {
-          final file = File(image.path);
-          if (!await file.exists()) {
-            failedNames.add(image.name);
-            continue;
-          }
-
-          final stamp = DateTime.now().microsecondsSinceEpoch;
-          final safeName = image.name.replaceAll(
-            RegExp(r'[^a-zA-Z0-9._-]'),
-            '_',
-          );
-          final path = 'about_fidel/${stamp}_${i}_$safeName';
-          final reference = storage.ref().child(path);
-
-          // آدرس دانلود را از همان مرجعی می‌گیریم که آپلود روی آن انجام شده است.
-          final taskSnapshot = await reference.putFile(file);
-          final downloadUrl = await taskSnapshot.ref.getDownloadURL();
-
-          if (downloadUrl.isNotEmpty) {
-            _images.add(downloadUrl);
-            uploadedCount++;
-          } else {
-            failedNames.add(image.name);
-          }
-        } on FirebaseException catch (e) {
-          failedNames.add('${image.name} (${e.code})');
-        } catch (_) {
-          failedNames.add(image.name);
+          final path = await _uploadImageToSupabase(picked[i], i);
+          _imagePaths.add(path);
+          _images.add(_publicImageUrl(path));
+          uploaded++;
+          if (mounted) setState(() {});
+        } catch (e) {
+          failures.add('${picked[i].name}: $e');
         }
       }
 
       if (!mounted) return;
-      setState(() {});
 
-      if (failedNames.isEmpty) {
+      if (failures.isEmpty) {
         showMessage(
           context,
-          '$uploadedCount تصویر بارگذاری شد. برای ثبت نهایی، ذخیره اطلاعات معرفی را بزن.',
+          '$uploaded تصویر بارگذاری شد. برای ثبت نهایی، «ذخیره اطلاعات معرفی» را بزن.',
         );
       } else {
-        final bucketName = Firebase.app().options.storageBucket ?? 'تنظیم‌نشده';
         showMessage(
           context,
-          '$uploadedCount تصویر از ${picked.length} تصویر بارگذاری شد. '
-          'ناموفق: ${failedNames.join('، ')}. '
-          'مخزن فعلی: $bucketName',
-        );
-      }
-    } on FirebaseException catch (e) {
-      if (mounted) {
-        showMessage(
-          context,
-          'خطای Firebase Storage: ${e.code} - ${e.message ?? 'بدون توضیح'}',
+          '$uploaded تصویر از ${picked.length} تصویر بارگذاری شد. '
+          'موارد ناموفق: ${failures.join(' | ')}',
         );
       }
     } catch (e) {
@@ -939,9 +1037,17 @@ class _AboutFidelPageState extends State<AboutFidelPage> {
   void _removeImage(int index) {
     if (_saving || index < 0 || index >= _images.length) return;
 
-    final url = _images.removeAt(index);
-    _pendingDeleteImages.add(url);
+    final path = index < _imagePaths.length ? _imagePaths[index] : '';
+    if (path.isNotEmpty) _pendingDeletePaths.add(path);
+
+    _images.removeAt(index);
+    if (index < _imagePaths.length) _imagePaths.removeAt(index);
     setState(() {});
+  }
+
+  Future<void> _deleteSupabaseImage(String path) async {
+    if (path.isEmpty || path.contains('..') || path.startsWith('/')) return;
+    await _callImageManager({'action': 'delete', 'path': path});
   }
 
   Future<void> _save() async {
@@ -961,28 +1067,28 @@ class _AboutFidelPageState extends State<AboutFidelPage> {
         'aboutHistory': _historyController.text.trim(),
         'aboutProducts': _productsController.text.trim(),
         'aboutImages': List<String>.from(_images),
+        'aboutImagePaths': List<String>.from(_imagePaths),
+        'aboutImageStorageProvider': 'supabase',
         'aboutUpdatedAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
 
-      // ابتدا اطلاعات جدید در Firestore ثبت می‌شود؛ سپس فایل‌های حذف‌شده پاک می‌شوند.
       var cleanupFailed = false;
-      for (final url in _pendingDeleteImages) {
+      for (final path in _pendingDeletePaths) {
         try {
-          await FirebaseStorage.instance.refFromURL(url).delete();
-        } on FirebaseException catch (e) {
-          if (e.code != 'object-not-found') cleanupFailed = true;
+          await _deleteSupabaseImage(path);
         } catch (_) {
           cleanupFailed = true;
         }
       }
-      _pendingDeleteImages.clear();
+      _pendingDeletePaths.clear();
+      _newlyUploadedPaths.clear();
 
       if (mounted) {
         showMessage(
           context,
           cleanupFailed
-              ? 'اطلاعات معرفی ذخیره شد؛ اما پاک‌سازی بعضی تصاویر قدیمی کامل نشد.'
+              ? 'اطلاعات معرفی ذخیره شد؛ اما پاک‌سازی بعضی تصاویر قبلی کامل نشد.'
               : 'اطلاعات معرفی فیدل ذخیره شد.',
         );
       }
@@ -1049,7 +1155,8 @@ class _AboutFidelPageState extends State<AboutFidelPage> {
             ),
             const SizedBox(height: 14),
             const Text(
-              'متن‌ها و تصاویر این بخش در app_settings/main ذخیره می‌شوند تا اپ مشتری در مرحله تکمیل بتواند از همین اطلاعات استفاده کند.',
+              'متن‌ها و تصاویر این بخش در تنظیمات معرفی ذخیره می‌شوند. '
+              'تصاویر از مسیر امن Supabase بارگذاری می‌شوند.',
               style: TextStyle(color: Colors.black54, height: 1.7),
             ),
             const SizedBox(height: 14),
@@ -1120,7 +1227,7 @@ class _AboutFidelPageState extends State<AboutFidelPage> {
             ),
             const SizedBox(height: 6),
             const Text(
-              'می‌توانی هر بار چند تصویر انتخاب کنی و در دفعات بعد هم عکس‌های بیشتری اضافه کنی.',
+              'هر بار می‌توانی چند تصویر انتخاب کنی و در دفعات بعد هم عکس‌های بیشتری اضافه کنی.',
               style: TextStyle(color: Colors.black54, fontSize: 12),
             ),
             const SizedBox(height: 8),
