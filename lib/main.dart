@@ -9,8 +9,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 const Color fidelBlue = Color(0xFF12345A);
 const Color fidelGold = Color(0xFFC5A66A);
-const String enamadUrl =
-    'https://trustseal.enamad.ir/?id=390410&Code=WhfHvQ0YvxaEU7loknm6TxXMLPeNI0wM';
 final FirebaseFirestore db = FirebaseFirestore.instance;
 
 Future<void> main() async {
@@ -103,18 +101,93 @@ dynamic productPrice(Map<String, dynamic> d, int size) {
 void snack(BuildContext c, String m) =>
     ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(m)));
 
-Future<void> openExternal(BuildContext context, String raw) async {
+String contactUrl(String platform, String raw) {
   var value = raw.trim();
-  if (value.isEmpty) return snack(context, 'لینک ثبت نشده است.');
-  if (!value.startsWith('http://') && !value.startsWith('https://') &&
-      !value.startsWith('tel:') && !value.startsWith('mailto:')) {
-    value = 'https://$value';
+  if (value.isEmpty) return '';
+  if (value.startsWith('http://') ||
+      value.startsWith('https://') ||
+      value.contains('://')) {
+    return value;
   }
+
+  value = value.replaceFirst(RegExp(r'^@'), '').trim();
+
+  if (RegExp(
+    r'^(www\.)?(wa\.me|t\.me|telegram\.me|eitaa\.com|rubika\.ir|ble\.ir|instagram\.com|trustseal\.enamad\.ir)(/|$)',
+    caseSensitive: false,
+  ).hasMatch(value)) {
+    return 'https://$value';
+  }
+
+  if (platform == 'whatsapp') {
+    final digits = normalizePhone(value);
+    if (digits.isNotEmpty) return 'https://wa.me/$digits';
+  }
+  if (platform == 'telegram') {
+    return 'https://t.me/$value';
+  }
+  if (platform == 'eitaa') {
+    return 'https://eitaa.com/$value';
+  }
+  if (platform == 'rubika') {
+    return 'https://rubika.ir/$value';
+  }
+  if (platform == 'bale') {
+    return 'https://ble.ir/$value';
+  }
+  if (platform == 'instagram') {
+    return 'https://www.instagram.com/$value';
+  }
+
+  return 'https://$value';
+}
+
+Future<void> openExternal(BuildContext context, String raw,
+    {String platform = 'website'}) async {
+  final value = contactUrl(platform, raw);
+  if (value.isEmpty) {
+    snack(context, 'لینک ثبت نشده است.');
+    return;
+  }
+
+  final uri = Uri.tryParse(value);
+  if (uri == null || !uri.hasScheme) {
+    snack(context, 'لینک معتبر نیست.');
+    return;
+  }
+
   try {
-    final ok = await launchUrl(Uri.parse(value), mode: LaunchMode.externalApplication);
-    if (!ok && context.mounted) snack(context, 'باز کردن لینک ممکن نشد.');
+    var opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!opened) {
+      opened = await launchUrl(uri, mode: LaunchMode.platformDefault);
+    }
+    if (!opened && context.mounted) {
+      snack(context, 'باز کردن لینک ممکن نشد. آدرس ثبت‌شده را بررسی کنید.');
+    }
   } catch (_) {
-    if (context.mounted) snack(context, 'لینک معتبر نیست.');
+    if (context.mounted) snack(context, 'باز کردن لینک ممکن نشد.');
+  }
+}
+
+Future<void> openEnamad(BuildContext context) async {
+  final uri = Uri.https(
+    'trustseal.enamad.ir',
+    '/',
+    {
+      'id': '390410',
+      'Code': 'WhfHvQ0YvxaEU7loknm6TxXMLPeNI0wM',
+    },
+  );
+  try {
+    var opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!opened) {
+      opened = await launchUrl(uri, mode: LaunchMode.platformDefault);
+    }
+    if (!opened && context.mounted) {
+      snack(context, 'صفحه استعلام اینماد باز نشد. اتصال اینترنت را بررسی کنید.');
+    }
+  } catch (_) {
+    if (context.mounted) snack(context, 'باز کردن صفحه اینماد ممکن نشد.');
   }
 }
 
@@ -194,6 +267,20 @@ class HomePage extends StatelessWidget {
       StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
         stream: db.collection('app_settings').doc('main').snapshots(),
         builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'دریافت معرفی شرکت و شعار ممکن نیست. دسترسی خواندن app_settings/main در قوانین فایربیس باید برای کاربران اپ مشتری فعال باشد.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            );
+          }
+          if (!snapshot.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
           final d = snapshot.data?.data() ?? {};
           final slogan = textOf(d['slogan'], 'کیفیت رمز ماندگاریست');
           final title = textOf(d['aboutTitle'], 'درباره شرکت فیدل');
@@ -478,14 +565,20 @@ class ContactPage extends StatelessWidget {
     stream:db.collection('contact_settings').doc('main').snapshots(),
     builder:(context,snapshot){
       final d=snapshot.data?.data()??{};
+      if (snapshot.hasError) {
+        return const Center(child: Text('دریافت اطلاعات ارتباطی ممکن نیست.'));
+      }
+      if (!snapshot.hasData) {
+        return const Center(child: CircularProgressIndicator());
+      }
       final items=<_ContactItem>[
-        _ContactItem('واتساپ',Icons.chat,textOf(d['whatsapp'])),
-        _ContactItem('روبیکا',Icons.forum_outlined,textOf(d['rubika'])),
-        _ContactItem('ایتا',Icons.send_outlined,textOf(d['eitaa'])),
-        _ContactItem('بله',Icons.message_outlined,textOf(d['bale'])),
-        _ContactItem('تلگرام',Icons.send_outlined,textOf(d['telegram'])),
-        _ContactItem('وب‌سایت',Icons.language,textOf(d['website'])),
-        _ContactItem('اینستاگرام',Icons.camera_alt_outlined,textOf(d['instagram']))
+        _ContactItem('واتساپ',Icons.chat,'whatsapp',textOf(d['whatsapp'])),
+        _ContactItem('روبیکا',Icons.forum_outlined,'rubika',textOf(d['rubika'])),
+        _ContactItem('ایتا',Icons.send_outlined,'eitaa',textOf(d['eitaa'])),
+        _ContactItem('بله',Icons.message_outlined,'bale',textOf(d['bale'])),
+        _ContactItem('تلگرام',Icons.send_outlined,'telegram',textOf(d['telegram'])),
+        _ContactItem('وب‌سایت',Icons.language,'website',textOf(d['website'])),
+        _ContactItem('اینستاگرام',Icons.camera_alt_outlined,'instagram',textOf(d['instagram']))
       ];
       return ListView(padding:const EdgeInsets.all(20),children:[
         const SizedBox(height:10),const Icon(Icons.support_agent,size:85,color:fidelBlue),
@@ -499,9 +592,9 @@ class ContactPage extends StatelessWidget {
             leading:CircleAvatar(backgroundColor:const Color(0xFFEAF0F7),child:Icon(item.icon,color:fidelBlue)),
             title:Text(item.title,style:const TextStyle(fontWeight:FontWeight.bold)),
             trailing:const Icon(Icons.arrow_forward_ios,size:16,color:fidelBlue),
-            onTap:item.value.isEmpty?()=>snack(context,'اطلاعات این راه ارتباطی ثبت نشده است.'):()=>openExternal(context,item.value)))),
+            onTap:item.value.isEmpty?()=>snack(context,'اطلاعات این راه ارتباطی ثبت نشده است.'):()=>openExternal(context,item.value,platform:item.platform)))),
         const SizedBox(height:20),
-        InkWell(onTap:()=>openExternal(context,enamadUrl),
+        InkWell(onTap:()=>openEnamad(context),
           child:Card(color:Colors.white,child:Padding(padding:const EdgeInsets.all(16),
             child:Row(children:[
               const Icon(Icons.verified_user_outlined,size:42,color:fidelBlue),
@@ -520,6 +613,9 @@ class ContactPage extends StatelessWidget {
     });
 }
 class _ContactItem {
-  final String title; final IconData icon; final String value;
-  const _ContactItem(this.title,this.icon,this.value);
+  final String title;
+  final IconData icon;
+  final String platform;
+  final String value;
+  const _ContactItem(this.title, this.icon, this.platform, this.value);
 }
