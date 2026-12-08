@@ -286,7 +286,7 @@ class _ProductsPageState extends State<ProductsPage> {
         if (docs.isEmpty) return const Center(child: Text('در این گروه محصولی ثبت نشده است.'));
         return ListView.builder(padding: const EdgeInsets.all(12), itemCount: docs.length,
           itemBuilder: (_,i) => ProductCard(productId: docs[i].id, data: docs[i].data()));
-      })))
+      }))
   ]);
 }
 
