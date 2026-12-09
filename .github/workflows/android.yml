@@ -1,4 +1,3 @@
-
 name: Build Fidel Customer APK
 
 on:
@@ -162,7 +161,7 @@ jobs:
 
           content, count = re.subn(
               r'android:label="[^"]*"',
-              'android:label="تشک فیدل مشتری"',
+              'android:label="فیدل شاپ"',
               content,
               count=1
           )
