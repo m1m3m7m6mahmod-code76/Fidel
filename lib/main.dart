@@ -170,14 +170,9 @@ Future<void> openExternal(BuildContext context, String raw,
 }
 
 Future<void> openEnamad(BuildContext context) async {
-  final uri = Uri.https(
-    'trustseal.enamad.ir',
-    '/',
-    {
-      'id': '390410',
-      'Code': 'WhfHvQ0YvxaEU7loknm6TxXMLPeNI0wM',
-    },
-  );
+  const verificationUrl =
+      'https://trustseal.enamad.ir/?id=390410&Code=WhfHvQ0YvxaEU7loknm6TxXMLPeNI0wM';
+  final uri = Uri.parse(verificationUrl);
   try {
     var opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!opened) {
@@ -594,16 +589,39 @@ class ContactPage extends StatelessWidget {
             trailing:const Icon(Icons.arrow_forward_ios,size:16,color:fidelBlue),
             onTap:item.value.isEmpty?()=>snack(context,'اطلاعات این راه ارتباطی ثبت نشده است.'):()=>openExternal(context,item.value,platform:item.platform)))),
         const SizedBox(height:20),
-        InkWell(onTap:()=>openEnamad(context),
-          child:Card(color:Colors.white,child:Padding(padding:const EdgeInsets.all(16),
-            child:Row(children:[
-              const Icon(Icons.verified_user_outlined,size:42,color:fidelBlue),
-              const SizedBox(width:12),const Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-                Text('نماد اعتماد الکترونیکی',style:TextStyle(color:fidelBlue,fontWeight:FontWeight.bold,fontSize:17)),
-                SizedBox(height:5),Text('برای مشاهده و استعلام اعتبار نماد، لمس کنید.')
-              ])),
-              const Icon(Icons.open_in_new,color:fidelBlue)
-            ])))),
+        InkWell(
+          onTap: () => openEnamad(context),
+          borderRadius: BorderRadius.circular(12),
+          child: Card(
+            color: Colors.white,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  Image.network(
+                    'https://trustseal.enamad.ir/logo.aspx?id=390410&Code=WhfHvQ0YvxaEU7loknm6TxXMLPeNI0wM',
+                    height: 110,
+                    fit: BoxFit.contain,
+                    errorBuilder: (context, error, stackTrace) => const Icon(
+                      Icons.verified_user_outlined,
+                      size: 72,
+                      color: fidelBlue,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'برای مشاهده و استعلام اعتبار نماد فیدل لمس کنید.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: fidelBlue,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
         const SizedBox(height:14),
         StreamBuilder<DocumentSnapshot<Map<String,dynamic>>>(
           stream:db.collection('app_settings').doc('main').snapshots(),
