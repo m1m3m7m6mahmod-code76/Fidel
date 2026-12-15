@@ -19,7 +19,8 @@ class FidelApi {
 
   static final FidelApi instance = FidelApi._();
 
-  static const String baseUrl = 'https://fidel-api-nph9.onrender.com';
+  static const String baseUrl =
+      'https://fidel-api-nph9.onrender.com';
 
   static const String _idTokenKey = 'fidel_id_token';
   static const String _refreshTokenKey = 'fidel_refresh_token';
@@ -32,10 +33,10 @@ class FidelApi {
   bool get isLoggedIn =>
       _idToken != null && _idToken!.isNotEmpty;
 
-  // -----------------------------
-  // مقداردهی اولیه
-  // -----------------------------
+  // دریافت توکن ورود مدیر برای ارتباط با سرویس‌های دیگر
+  String? get idToken => _idToken;
 
+  // مقداردهی اولیه
   Future<void> initialize() async {
     final prefs = await SharedPreferences.getInstance();
 
@@ -66,10 +67,7 @@ class FidelApi {
     await prefs.remove(_refreshTokenKey);
   }
 
-  // -----------------------------
   // تبدیل مسیرها
-  // -----------------------------
-
   Uri _uri(String path) {
     return Uri.parse('$baseUrl$path');
   }
@@ -78,21 +76,18 @@ class FidelApi {
     return Uri.encodeComponent(value);
   }
 
-  // -----------------------------
   // تبدیل پاسخ سرور
-  // -----------------------------
-
   dynamic _decodeResponse(http.Response response) {
     if (response.bodyBytes.isEmpty) {
       return null;
     }
 
-    final text = utf8.decode(response.bodyBytes);
+    final responseText = utf8.decode(response.bodyBytes);
 
     try {
-      return jsonDecode(text);
+      return jsonDecode(responseText);
     } catch (_) {
-      return text;
+      return responseText;
     }
   }
 
@@ -108,7 +103,10 @@ class FidelApi {
     return <String, dynamic>{};
   }
 
-  void _checkResponse(http.Response response, dynamic data) {
+  void _checkResponse(
+    http.Response response,
+    dynamic data,
+  ) {
     if (response.statusCode >= 200 &&
         response.statusCode < 300) {
       return;
@@ -126,10 +124,7 @@ class FidelApi {
     );
   }
 
-  // -----------------------------
   // تمدید توکن ورود
-  // -----------------------------
-
   Future<bool> _refreshAccessToken() async {
     if (_refreshToken == null || _refreshToken!.isEmpty) {
       return false;
@@ -175,10 +170,7 @@ class FidelApi {
     }
   }
 
-  // -----------------------------
   // درخواست عمومی HTTP
-  // -----------------------------
-
   Future<dynamic> _request(
     String method,
     String path, {
@@ -196,7 +188,9 @@ class FidelApi {
 
     if (authenticated) {
       if (_idToken == null || _idToken!.isEmpty) {
-        throw FidelApiException('ابتدا وارد حساب مدیر شوید.');
+        throw FidelApiException(
+          'ابتدا وارد حساب مدیر شوید.',
+        );
       }
 
       request.headers['Authorization'] = 'Bearer $_idToken';
@@ -247,10 +241,7 @@ class FidelApi {
     return data;
   }
 
-  // -----------------------------
   // ورود مدیر
-  // -----------------------------
-
   Future<Map<String, dynamic>> login(
     String email,
     String password,
@@ -289,10 +280,7 @@ class FidelApi {
     }
   }
 
-  // -----------------------------
   // بررسی حساب مدیر
-  // -----------------------------
-
   Future<Map<String, dynamic>> me() async {
     final result = await _request(
       'GET',
@@ -302,10 +290,7 @@ class FidelApi {
     return _asMap(result);
   }
 
-  // -----------------------------
   // بازیابی رمز عبور
-  // -----------------------------
-
   Future<void> passwordReset(String email) async {
     await _request(
       'POST',
@@ -317,10 +302,7 @@ class FidelApi {
     );
   }
 
-  // -----------------------------
   // دریافت مجموعه اسناد
-  // -----------------------------
-
   Future<List<Map<String, dynamic>>> getCollection(
     String collection,
   ) async {
@@ -342,10 +324,7 @@ class FidelApi {
         .toList();
   }
 
-  // -----------------------------
   // دریافت یک سند
-  // -----------------------------
-
   Future<Map<String, dynamic>> getDocument(
     String collection,
     String documentId,
@@ -358,10 +337,7 @@ class FidelApi {
     return _asMap(result);
   }
 
-  // -----------------------------
   // ایجاد سند جدید
-  // -----------------------------
-
   Future<String> createDocument(
     String collection,
     Map<String, dynamic> data,
@@ -384,10 +360,7 @@ class FidelApi {
     return id;
   }
 
-  // -----------------------------
   // جایگزینی کامل سند
-  // -----------------------------
-
   Future<void> putDocument(
     String collection,
     String documentId,
@@ -400,10 +373,7 @@ class FidelApi {
     );
   }
 
-  // -----------------------------
   // ویرایش بخشی از سند
-  // -----------------------------
-
   Future<void> patchDocument(
     String collection,
     String documentId,
@@ -416,10 +386,7 @@ class FidelApi {
     );
   }
 
-  // -----------------------------
   // حذف سند
-  // -----------------------------
-
   Future<void> deleteDocument(
     String collection,
     String documentId,
@@ -430,10 +397,7 @@ class FidelApi {
     );
   }
 
-  // -----------------------------
   // دریافت تصاویر یک محصول
-  // -----------------------------
-
   Future<List<Map<String, dynamic>>> getProductImages(
     String productId,
   ) async {
@@ -455,10 +419,7 @@ class FidelApi {
         .toList();
   }
 
-  // -----------------------------
   // ذخیره تصویر محصول
-  // -----------------------------
-
   Future<void> putProductImage(
     String productId,
     String imageId,
@@ -471,10 +432,7 @@ class FidelApi {
     );
   }
 
-  // -----------------------------
   // حذف تصویر محصول
-  // -----------------------------
-
   Future<void> deleteProductImage(
     String productId,
     String imageId,
@@ -485,10 +443,7 @@ class FidelApi {
     );
   }
 
-  // -----------------------------
   // عملیات گروهی
-  // -----------------------------
-
   Future<void> batch(
     List<Map<String, dynamic>> operations,
   ) async {
@@ -501,10 +456,7 @@ class FidelApi {
     );
   }
 
-  // -----------------------------
   // مقادیر ویژه فایراستور
-  // -----------------------------
-
   static Map<String, dynamic> serverTimestamp() {
     return {
       '__fidelFieldValue': 'serverTimestamp',
