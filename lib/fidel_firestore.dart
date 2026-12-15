@@ -457,14 +457,12 @@ class CollectionReference<T> extends Query<T> {
   Future<DocumentReference<T>> add(
     Map<String, dynamic> data,
   ) async {
-    final result = await FidelApi.instance.createDocument(
+    final id = await FidelApi.instance.createDocument(
       collectionName,
       _encodeMap(data),
     );
 
-    final id = result['id']?.toString();
-
-    if (id == null || id.isEmpty) {
+    if (id.isEmpty) {
       throw Exception('شناسه سند از سرور دریافت نشد.');
     }
 
