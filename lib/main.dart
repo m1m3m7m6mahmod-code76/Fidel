@@ -5,16 +5,15 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'fidel_api.dart';
+import 'fidel_firestore.dart';
 import 'product_images.dart';
 
 const String adminUid = 'mbYMqJC4fHUgf1Mf3IhzyEeOa982';
 const Color fidelBlue = Color(0xFF12345A);
 const Color fidelGold = Color(0xFFC5A66A);
-final db = FirebaseFirestore.instance;
-final auth = FirebaseAuth.instance;
+final db = FidelFirestore.instance;
 const List<int> productSizes = [70, 80, 90, 120, 140, 160, 180];
 
 const String _supabaseProjectUrl =
@@ -29,6 +28,7 @@ const int _maxVideoBytes = 50 * 1024 * 1024;
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
+  await FidelApi.instance.initialize();
   runApp(const FidelAdminApp());
 }
 
@@ -205,24 +205,29 @@ void showMessage(BuildContext context, String message) {
 class AuthGate extends StatelessWidget {
   const AuthGate({super.key});
 
+  Future<bool> _checkSession() async {
+    if (!FidelApi.instance.isLoggedIn) return false;
+    try {
+      final result = await FidelApi.instance.me();
+      if (result['uid']?.toString() == adminUid) return true;
+    } catch (_) {}
+    await FidelApi.instance.logout();
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<User?>(
-      stream: auth.authStateChanges(),
+    return FutureBuilder<bool>(
+      future: _checkSession(),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(
             body: Center(child: CircularProgressIndicator()),
           );
         }
-        if (snapshot.data == null) return const LoginPage();
-        if (snapshot.data!.uid == adminUid) return const AdminHomePage();
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          auth.signOut();
-        });
-        return const Scaffold(
-          body: Center(child: Text('این حساب اجازه ورود ندارد.')),
-        );
+        return snapshot.data == true
+            ? const AdminHomePage()
+            : const LoginPage();
       },
     );
   }
@@ -248,18 +253,20 @@ class _LoginPageState extends State<LoginPage> {
     }
     setState(() => loading = true);
     try {
-      final result = await auth.signInWithEmailAndPassword(
-        email: email.text.trim(),
-        password: password.text,
+      final result = await FidelApi.instance.login(
+        email.text.trim(),
+        password.text,
       );
-      if (result.user?.uid != adminUid) {
-        await auth.signOut();
+      if (result['uid']?.toString() != adminUid) {
+        await FidelApi.instance.logout();
         if (mounted) showMessage(context, 'این حساب مدیر اصلی نیست.');
+      } else if (mounted) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const AdminHomePage()),
+        );
       }
-    } on FirebaseAuthException catch (e) {
-      if (mounted) {
-        showMessage(context, 'ورود ناموفق بود: ${e.message ?? e.code}');
-      }
+    } catch (e) {
+      if (mounted) showMessage(context, 'ورود ناموفق بود: $e');
     } finally {
       if (mounted) setState(() => loading = false);
     }
@@ -271,7 +278,7 @@ class _LoginPageState extends State<LoginPage> {
       return;
     }
     try {
-      await auth.sendPasswordResetEmail(email: email.text.trim());
+      await FidelApi.instance.passwordReset(email.text.trim());
       if (mounted) showMessage(context, 'لینک بازیابی رمز ارسال شد.');
     } catch (e) {
       if (mounted) showMessage(context, 'خطا: $e');
@@ -327,18 +334,16 @@ class _LoginPageState extends State<LoginPage> {
                               style: TextStyle(fontWeight: FontWeight.bold),
                             ),
                             const SizedBox(height: 6),
+                            const Text('سرور ورود: Fidel Render API'),
                             Text(
-                              'پروژه Firebase: ${Firebase.app().options.projectId ?? 'نامشخص'}',
+                              'وضعیت نشست: ${FidelApi.instance.isLoggedIn ? 'نشست ذخیره شده' : 'بدون نشست'}',
                             ),
-                            Text(
-                              'وضعیت حساب: ${auth.currentUser == null ? 'هیچ حسابی بازیابی نشده' : 'حساب بازیابی شده'}',
-                            ),
-                            Text(
-                              'UID: ${auth.currentUser?.uid ?? 'null'}',
+                            const Text(
+                              'UID مدیر مجاز: $adminUid',
                               textDirection: TextDirection.ltr,
                             ),
                             Text(
-                              'ایمیل: ${auth.currentUser?.email ?? 'null'}',
+                              'ایمیل ورود: ${email.text.trim().isEmpty ? 'وارد نشده' : email.text.trim()}',
                               textDirection: TextDirection.ltr,
                             ),
                           ],
@@ -513,7 +518,14 @@ class _AdminHomePageState extends State<AdminHomePage> {
           ),
           IconButton(
             tooltip: 'خروج از حساب',
-            onPressed: () => auth.signOut(),
+            onPressed: () async {
+              await FidelApi.instance.logout();
+              if (!context.mounted) return;
+              Navigator.of(context).pushAndRemoveUntil(
+                MaterialPageRoute(builder: (_) => const LoginPage()),
+                (route) => false,
+              );
+            },
             icon: const Icon(Icons.logout),
           ),
         ],
@@ -848,12 +860,11 @@ class _AboutFidelPageState extends State<AboutFidelPage> {
   }
 
   Future<String> _adminToken() async {
-    final user = auth.currentUser;
-    if (user == null || user.uid != adminUid) {
+    if (!FidelApi.instance.isLoggedIn) {
       throw Exception('فقط مدیر برنامه اجازه بارگذاری تصاویر را دارد.');
     }
-
-    final token = await user.getIdToken(true);
+    await FidelApi.instance.me();
+    final token = FidelApi.instance.idToken;
     if (token == null || token.isEmpty) {
       throw Exception('دریافت مجوز مدیر ناموفق بود. دوباره وارد پنل شوید.');
     }
@@ -2538,11 +2549,11 @@ class _VideosPageState extends State<VideosPage> {
   }
 
   Future<String> _firebaseAdminToken() async {
-    final user = auth.currentUser;
-    if (user == null || user.uid != adminUid) {
+    if (!FidelApi.instance.isLoggedIn) {
       throw Exception('فقط مدیر برنامه اجازه مدیریت ویدئوها را دارد.');
     }
-    final token = await user.getIdToken(true);
+    await FidelApi.instance.me();
+    final token = FidelApi.instance.idToken;
     if (token == null || token.isEmpty) {
       throw Exception('دریافت مجوز مدیر ناموفق بود. دوباره وارد پنل شوید.');
     }
