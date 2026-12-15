@@ -4,27 +4,41 @@ import 'dart:math';
 
 import 'fidel_api.dart';
 
+// -----------------------------
+// FieldValue
+// -----------------------------
+
 class FieldValue {
   final String _type;
 
   const FieldValue._(this._type);
 
-  static const FieldValue serverTimestamp =
-      FieldValue._('serverTimestamp');
+  static FieldValue serverTimestamp() {
+    return const FieldValue._('serverTimestamp');
+  }
 
-  static const FieldValue delete =
-      FieldValue._('delete');
+  static FieldValue delete() {
+    return const FieldValue._('delete');
+  }
 
-  Map<String, dynamic> toJson() => {
-        '__fidelFieldValue': _type,
-      };
+  Map<String, dynamic> toJson() {
+    return {'__fidelFieldValue': _type};
+  }
 }
+
+// -----------------------------
+// SetOptions
+// -----------------------------
 
 class SetOptions {
   final bool merge;
 
   const SetOptions({this.merge = false});
 }
+
+// -----------------------------
+// Timestamp
+// -----------------------------
 
 class Timestamp implements Comparable<Timestamp> {
   final int seconds;
@@ -41,24 +55,40 @@ class Timestamp implements Comparable<Timestamp> {
     );
   }
 
+  factory Timestamp.now() {
+    return Timestamp.fromDate(DateTime.now());
+  }
+
+  factory Timestamp.fromMillisecondsSinceEpoch(int milliseconds) {
+    return Timestamp(
+      milliseconds ~/ 1000,
+      (milliseconds % 1000) * 1000000,
+    );
+  }
+
   DateTime toDate() {
     return DateTime.fromMillisecondsSinceEpoch(
       seconds * 1000 + nanoseconds ~/ 1000000,
     );
   }
 
+  int get millisecondsSinceEpoch =>
+      seconds * 1000 + nanoseconds ~/ 1000000;
+
   @override
   int compareTo(Timestamp other) {
     final result = seconds.compareTo(other.seconds);
-
     if (result != 0) return result;
-
     return nanoseconds.compareTo(other.nanoseconds);
   }
 
   @override
   String toString() => toDate().toIso8601String();
 }
+
+// -----------------------------
+// تبدیل اطلاعات
+// -----------------------------
 
 dynamic _decodeValue(dynamic value) {
   if (value is List) {
@@ -134,6 +164,10 @@ Map<String, dynamic> _encodeMap(Map<String, dynamic> data) {
   );
 }
 
+// -----------------------------
+// DocumentSnapshot
+// -----------------------------
+
 class DocumentSnapshot<T> {
   final String id;
   final DocumentReference<T> reference;
@@ -149,10 +183,25 @@ class DocumentSnapshot<T> {
 
   Map<String, dynamic>? data() {
     if (_data == null) return null;
-
     return Map<String, dynamic>.from(_data);
   }
+
+  dynamic get(String field) {
+    if (_data == null) {
+      throw StateError('سند وجود ندارد.');
+    }
+
+    if (!_data.containsKey(field)) {
+      throw StateError('فیلد $field وجود ندارد.');
+    }
+
+    return _data[field];
+  }
 }
+
+// -----------------------------
+// QueryDocumentSnapshot
+// -----------------------------
 
 class QueryDocumentSnapshot<T> extends DocumentSnapshot<T> {
   const QueryDocumentSnapshot({
@@ -165,6 +214,10 @@ class QueryDocumentSnapshot<T> extends DocumentSnapshot<T> {
   Map<String, dynamic> data() => super.data()!;
 }
 
+// -----------------------------
+// QuerySnapshot
+// -----------------------------
+
 class QuerySnapshot<T> {
   final List<QueryDocumentSnapshot<T>> docs;
 
@@ -175,7 +228,13 @@ class QuerySnapshot<T> {
   bool get isEmpty => docs.isEmpty;
 
   bool get isNotEmpty => docs.isNotEmpty;
+
+  List<QueryDocumentSnapshot<T>> getDocChanges() => docs;
 }
+
+// -----------------------------
+// DocumentReference
+// -----------------------------
 
 class DocumentReference<T> {
   final String collectionName;
@@ -183,9 +242,9 @@ class DocumentReference<T> {
 
   DocumentReference(this.collectionName, this.id);
 
-  String get path => '$collectionName/$id';
-
   final FidelApi _api = FidelApi.instance;
+
+  String get path => '$collectionName/$id';
 
   Future<DocumentSnapshot<T>> get() async {
     try {
@@ -215,10 +274,7 @@ class DocumentReference<T> {
   Stream<DocumentSnapshot<T>> snapshots() async* {
     while (true) {
       yield await get();
-
-      await Future.delayed(
-        const Duration(seconds: 8),
-      );
+      await Future.delayed(const Duration(seconds: 8));
     }
   }
 
@@ -257,11 +313,22 @@ class DocumentReference<T> {
       id,
     );
   }
+
+  CollectionReference<Map<String, dynamic>> collection(
+    String name,
+  ) {
+    throw UnsupportedError(
+      'زیرمجموعه موردنظر در سرور فعال نیست.',
+    );
+  }
 }
+
+// -----------------------------
+// Query
+// -----------------------------
 
 class Query<T> {
   final String collectionName;
-
   final List<Map<String, dynamic>> _filters;
   final String? _orderField;
   final bool _descending;
@@ -335,9 +402,9 @@ class Query<T> {
         } else if (first is num && second is num) {
           result = first.compareTo(second);
         } else {
-          result = first
-              .toString()
-              .compareTo(second.toString());
+          result = first.toString().compareTo(
+                second.toString(),
+              );
         }
 
         return _descending ? -result : result;
@@ -363,13 +430,14 @@ class Query<T> {
   Stream<QuerySnapshot<T>> snapshots() async* {
     while (true) {
       yield await get();
-
-      await Future.delayed(
-        const Duration(seconds: 8),
-      );
+      await Future.delayed(const Duration(seconds: 8));
     }
   }
 }
+
+// -----------------------------
+// CollectionReference
+// -----------------------------
 
 class CollectionReference<T> extends Query<T> {
   CollectionReference(String collectionName)
@@ -385,7 +453,31 @@ class CollectionReference<T> extends Query<T> {
       id,
     );
   }
+
+  Future<DocumentReference<T>> add(
+    Map<String, dynamic> data,
+  ) async {
+    final result = await FidelApi.instance.createDocument(
+      collectionName,
+      _encodeMap(data),
+    );
+
+    final id = result['id']?.toString();
+
+    if (id == null || id.isEmpty) {
+      throw Exception('شناسه سند از سرور دریافت نشد.');
+    }
+
+    return DocumentReference<T>(
+      collectionName,
+      id,
+    );
+  }
 }
+
+// -----------------------------
+// WriteBatch
+// -----------------------------
 
 class WriteBatch {
   final List<Map<String, dynamic>> _operations = [];
@@ -437,11 +529,14 @@ class WriteBatch {
   }
 }
 
+// -----------------------------
+// FidelFirestore
+// -----------------------------
+
 class FidelFirestore {
   FidelFirestore._();
 
-  static final FidelFirestore instance =
-      FidelFirestore._();
+  static final FidelFirestore instance = FidelFirestore._();
 
   CollectionReference<Map<String, dynamic>> collection(
     String name,
