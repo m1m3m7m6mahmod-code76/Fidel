@@ -3,17 +3,16 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:image_picker/image_picker.dart';
+
+import 'fidel_api.dart';
 
 const Color _fidelBlue = Color(0xFF12345A);
 const Color _fidelGold = Color(0xFFC5A66A);
 
-final FirebaseFirestore _db = FirebaseFirestore.instance;
-
 const int _maxImageBytes = 600 * 1024;
 
-/// نمایش عکس اصلی محصول
+/// نمایش تصاویر محصول
 class ProductImageWidget extends StatelessWidget {
   final String productId;
 
@@ -22,76 +21,111 @@ class ProductImageWidget extends StatelessWidget {
     required this.productId,
   });
 
+  Future<List<Uint8List>> _loadImages() async {
+    final api = FidelApi.instance;
+
+    try {
+      final documents = await api.getProductImages(productId);
+
+      documents.sort((a, b) {
+        final ap = a['isPrimary'] == true ? 0 : 1;
+        final bp = b['isPrimary'] == true ? 0 : 1;
+
+        if (ap != bp) return ap.compareTo(bp);
+
+        final ao = a['sortOrder'];
+        final bo = b['sortOrder'];
+
+        final av = ao is num ? ao : 0;
+        final bv = bo is num ? bo : 0;
+
+        return av.compareTo(bv);
+      });
+
+      final images = <Uint8List>[];
+
+      for (final document in documents) {
+        final encoded = document['base64']?.toString() ?? '';
+
+        if (encoded.isEmpty) continue;
+
+        try {
+          images.add(base64Decode(encoded));
+        } catch (_) {}
+      }
+
+      if (images.isNotEmpty) return images;
+    } catch (_) {}
+
+    // سازگاری با تصاویر قدیمی
+    try {
+      final oldDocument = await api.getDocument(
+        'product_images',
+        productId,
+      );
+
+      final oldBase64 = oldDocument['base64']?.toString() ?? '';
+
+      if (oldBase64.isNotEmpty) {
+        try {
+          return [base64Decode(oldBase64)];
+        } catch (_) {}
+      }
+    } catch (_) {}
+
+    return [];
+  }
+
   @override
   Widget build(BuildContext context) {
-    final imagesRef = _db
-        .collection('product_images')
-        .doc(productId)
-        .collection('images');
-
-    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: imagesRef.orderBy('sortOrder').snapshots(),
+    return FutureBuilder<List<Uint8List>>(
+      future: _loadImages(),
       builder: (context, snapshot) {
-        if (snapshot.hasData && snapshot.data!.docs.isNotEmpty) {
-          final docs = [...snapshot.data!.docs];
-          docs.sort((a, b) {
-            final ap = a.data()['isPrimary'] == true ? 0 : 1;
-            final bp = b.data()['isPrimary'] == true ? 0 : 1;
-            if (ap != bp) return ap.compareTo(bp);
-            return ((a.data()['sortOrder'] ?? 0) as num)
-                .compareTo((b.data()['sortOrder'] ?? 0) as num);
-          });
-
-          final validImages = <Uint8List>[];
-          for (final doc in docs) {
-            final encoded = doc.data()['base64']?.toString() ?? '';
-            if (encoded.isEmpty) continue;
-            try {
-              validImages.add(base64Decode(encoded));
-            } catch (_) {}
-          }
-          if (validImages.isNotEmpty) {
-            return _SwipeProductImages(images: validImages);
-          }
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return _placeholder(
+            const CircularProgressIndicator(strokeWidth: 2),
+          );
         }
 
-        return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-          stream: _db.collection('product_images').doc(productId).snapshots(),
-          builder: (context, oldSnapshot) {
-            final oldBase64 =
-                oldSnapshot.data?.data()?['base64']?.toString() ?? '';
-            if (oldBase64.isNotEmpty) {
-              try {
-                return _SwipeProductImages(
-                  images: [base64Decode(oldBase64)],
-                );
-              } catch (_) {}
-            }
-            return _placeholder();
-          },
-        );
+        final images = snapshot.data ?? [];
+
+        if (images.isEmpty) {
+          return _placeholder(
+            const Icon(
+              Icons.image_outlined,
+              color: Colors.grey,
+              size: 38,
+            ),
+          );
+        }
+
+        return _SwipeProductImages(images: images);
       },
     );
   }
 
-  Widget _placeholder() {
+  Widget _placeholder(Widget child) {
     return Container(
       decoration: BoxDecoration(
         color: Colors.grey.shade100,
         borderRadius: BorderRadius.circular(12),
       ),
       alignment: Alignment.center,
-      child: const Icon(Icons.image_outlined, color: Colors.grey, size: 38),
+      child: child,
     );
   }
 }
 
 class _SwipeProductImages extends StatefulWidget {
   final List<Uint8List> images;
-  const _SwipeProductImages({required this.images});
+
+  const _SwipeProductImages({
+    required this.images,
+  });
 
   @override
-  State<_SwipeProductImages> createState() => _SwipeProductImagesState();
+  State<_SwipeProductImages> createState() =>
+      _SwipeProductImagesState();
 }
 
 class _SwipeProductImagesState extends State<_SwipeProductImages> {
@@ -101,7 +135,10 @@ class _SwipeProductImagesState extends State<_SwipeProductImages> {
   @override
   void didUpdateWidget(covariant _SwipeProductImages oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_index >= widget.images.length) _index = 0;
+
+    if (_index >= widget.images.length) {
+      _index = 0;
+    }
   }
 
   @override
@@ -120,13 +157,17 @@ class _SwipeProductImagesState extends State<_SwipeProductImages> {
           PageView.builder(
             controller: _controller,
             itemCount: widget.images.length,
-            onPageChanged: (i) => setState(() => _index = i),
-            itemBuilder: (context, index) => Image.memory(
-              widget.images[index],
-              fit: BoxFit.contain,
-              errorBuilder: (_, __, ___) =>
-                  const Icon(Icons.broken_image_outlined),
-            ),
+            onPageChanged: (index) {
+              setState(() => _index = index);
+            },
+            itemBuilder: (context, index) {
+              return Image.memory(
+                widget.images[index],
+                fit: BoxFit.contain,
+                errorBuilder: (_, __, ___) =>
+                    const Icon(Icons.broken_image_outlined),
+              );
+            },
           ),
           if (widget.images.length > 1)
             Positioned(
@@ -179,19 +220,13 @@ class _ProductImageEditorDialogState
     extends State<ProductImageEditorDialog> {
   final ImagePicker _picker = ImagePicker();
 
+  final FidelApi _api = FidelApi.instance;
+
   List<Map<String, dynamic>> _images = [];
 
   bool _loading = true;
   bool _saving = false;
   double _progress = 0;
-
-  CollectionReference<Map<String, dynamic>> get _imagesRef =>
-      _db.collection('product_images')
-          .doc(widget.productId)
-          .collection('images');
-
-  DocumentReference<Map<String, dynamic>> get _parentRef =>
-      _db.collection('product_images').doc(widget.productId);
 
   @override
   void initState() {
@@ -201,55 +236,71 @@ class _ProductImageEditorDialogState
 
   Future<void> _loadImages() async {
     try {
-      final result = await _imagesRef.orderBy('sortOrder').get();
+      final documents = await _api.getProductImages(
+        widget.productId,
+      );
 
-      if (result.docs.isNotEmpty) {
-        final loaded = <Map<String, dynamic>>[];
+      final loaded = <Map<String, dynamic>>[];
 
-        for (final doc in result.docs) {
-          final data = doc.data();
-          final encoded = data['base64']?.toString() ?? '';
+      for (final document in documents) {
+        final encoded = document['base64']?.toString() ?? '';
 
-          if (encoded.isEmpty) continue;
+        if (encoded.isEmpty) continue;
 
-          try {
-            loaded.add({
-              'id': doc.id,
-              'key': doc.id,
-              'bytes': base64Decode(encoded),
-              'isPrimary': data['isPrimary'] == true,
-              'sortOrder': data['sortOrder'] ?? 0,
-            });
-          } catch (_) {}
-        }
+        try {
+          loaded.add({
+            'id': document['id']?.toString(),
+            'key': document['id']?.toString(),
+            'bytes': base64Decode(encoded),
+            'isPrimary': document['isPrimary'] == true,
+            'sortOrder': document['sortOrder'] ?? 0,
+          });
+        } catch (_) {}
+      }
+
+      if (loaded.isNotEmpty) {
+        loaded.sort((a, b) {
+          final av = a['sortOrder'];
+          final bv = b['sortOrder'];
+
+          return (av is num ? av : 0)
+              .compareTo(bv is num ? bv : 0);
+        });
 
         if (mounted) {
           setState(() => _images = loaded);
         }
       } else {
-        // سازگاری با عکس قدیمی
-        final oldDoc = await _parentRef.get();
-        final oldBase64 = oldDoc.data()?['base64']?.toString() ?? '';
+        // خواندن عکس قدیمی از سند اصلی
+        try {
+          final oldDocument = await _api.getDocument(
+            'product_images',
+            widget.productId,
+          );
 
-        if (oldBase64.isNotEmpty) {
-          try {
-            final bytes = base64Decode(oldBase64);
+          final oldBase64 =
+              oldDocument['base64']?.toString() ?? '';
 
-            if (mounted) {
-              setState(() {
-                _images = [
-                  {
-                    'id': 'legacy',
-                    'key': 'legacy',
-                    'bytes': bytes,
-                    'isPrimary': true,
-                    'sortOrder': 0,
-                  }
-                ];
-              });
-            }
-          } catch (_) {}
-        }
+          if (oldBase64.isNotEmpty) {
+            try {
+              final bytes = base64Decode(oldBase64);
+
+              if (mounted) {
+                setState(() {
+                  _images = [
+                    {
+                      'id': 'legacy',
+                      'key': 'legacy',
+                      'bytes': bytes,
+                      'isPrimary': true,
+                      'sortOrder': 0,
+                    },
+                  ];
+                });
+              }
+            } catch (_) {}
+          }
+        } catch (_) {}
       }
     } catch (e) {
       _message('خطا در دریافت تصاویر: $e');
@@ -288,6 +339,8 @@ class _ProductImageEditorDialogState
         final key =
             'new_${DateTime.now().microsecondsSinceEpoch}_$added';
 
+        if (!mounted) return;
+
         setState(() {
           _images.add({
             'id': null,
@@ -310,7 +363,7 @@ class _ProductImageEditorDialogState
       _images.removeAt(index);
 
       if (_images.isNotEmpty &&
-          !_images.any((e) => e['isPrimary'] == true)) {
+          !_images.any((image) => image['isPrimary'] == true)) {
         _images[0]['isPrimary'] = true;
       }
 
@@ -344,7 +397,7 @@ class _ProductImageEditorDialogState
   }
 
   Future<void> _saveImages() async {
-    if (_saving) return;
+    if (_saving || _loading) return;
 
     setState(() {
       _saving = true;
@@ -352,17 +405,31 @@ class _ProductImageEditorDialogState
     });
 
     try {
-      final existing = await _imagesRef.get();
+      final existing = await _api.getProductImages(
+        widget.productId,
+      );
+
       final retainedIds = <String>{};
 
       if (_images.isEmpty) {
-        for (final doc in existing.docs) {
-          await doc.reference.delete();
+        for (final document in existing) {
+          final id = document['id']?.toString();
+
+          if (id == null || id.isEmpty) continue;
+
+          await _api.deleteProductImage(
+            widget.productId,
+            id,
+          );
         }
 
-        await _parentRef.delete();
+        // حذف عکس قدیمی و اطلاعات گالری
+        await _api.deleteDocument(
+          'product_images',
+          widget.productId,
+        );
       } else {
-        if (!_images.any((e) => e['isPrimary'] == true)) {
+        if (!_images.any((image) => image['isPrimary'] == true)) {
           _images[0]['isPrimary'] = true;
         }
 
@@ -370,25 +437,31 @@ class _ProductImageEditorDialogState
           final image = _images[i];
           final bytes = image['bytes'] as Uint8List;
 
-          if (bytes.length > _maxImageBytes) {
-            throw Exception('حجم یکی از تصاویر بیش از حد مجاز است.');
+          if (bytes.isEmpty || bytes.length > _maxImageBytes) {
+            throw Exception(
+              'حجم یکی از تصاویر بیشتر از حد مجاز است.',
+            );
           }
 
           String? id = image['id']?.toString();
 
-          if (id == null || id == 'legacy') {
-            id = _imagesRef.doc().id;
+          if (id == null || id.isEmpty || id == 'legacy') {
+            id = 'img_${DateTime.now().microsecondsSinceEpoch}_$i';
           }
 
           retainedIds.add(id);
 
-          await _imagesRef.doc(id).set({
-            'base64': base64Encode(bytes),
-            'isPrimary': image['isPrimary'] == true,
-            'sortOrder': i,
-            'productName': widget.productName,
-            'updatedAt': FieldValue.serverTimestamp(),
-          });
+          await _api.putProductImage(
+            widget.productId,
+            id,
+            {
+              'base64': base64Encode(bytes),
+              'isPrimary': image['isPrimary'] == true,
+              'sortOrder': i,
+              'productName': widget.productName,
+              'updatedAt': FidelApi.serverTimestamp(),
+            },
+          );
 
           if (mounted) {
             setState(() {
@@ -397,20 +470,31 @@ class _ProductImageEditorDialogState
           }
         }
 
-        // حذف تصاویر قدیمی که از گالری حذف شده‌اند
-        for (final doc in existing.docs) {
-          if (!retainedIds.contains(doc.id)) {
-            await doc.reference.delete();
+        // حذف عکس‌هایی که از گالری برداشته شده‌اند
+        for (final document in existing) {
+          final id = document['id']?.toString();
+
+          if (id != null &&
+              id.isNotEmpty &&
+              !retainedIds.contains(id)) {
+            await _api.deleteProductImage(
+              widget.productId,
+              id,
+            );
           }
         }
 
-        // ثبت اطلاعات گالری و حذف عکس Base64 قدیمی از سند اصلی
-        await _parentRef.set({
-          'productName': widget.productName,
-          'imageCount': _images.length,
-          'updatedAt': FieldValue.serverTimestamp(),
-          'base64': FieldValue.delete(),
-        }, SetOptions(merge: true));
+        // ثبت اطلاعات گالری و حذف Base64 قدیمی
+        await _api.patchDocument(
+          'product_images',
+          widget.productId,
+          {
+            'productName': widget.productName,
+            'imageCount': _images.length,
+            'updatedAt': FidelApi.serverTimestamp(),
+            'base64': FidelApi.deleteField(),
+          },
+        );
       }
 
       if (!mounted) return;
