@@ -113,8 +113,21 @@ String formatPrice(dynamic value) {
   return normalizeDigits(out.toString());
 }
 
-String sizeLabel(int size) =>
-    size == 70 ? '۷۰×۱۳۰' : '${normalizeDigits('$size')}×۲۰۰';
+String persianDigits(String value) {
+  const english = '0123456789';
+  const persian = '۰۱۲۳۴۵۶۷۸۹';
+  for (int i = 0; i < 10; i++) {
+    value = value.replaceAll(english[i], persian[i]);
+  }
+  return value;
+}
+
+String sizeLabel(int size) {
+  final width = persianDigits(size.toString());
+  final height = persianDigits(size == 70 ? '130' : size == 80 ? '180' : '200');
+  // Keep the dimension sequence in left-to-right order inside Persian text.
+  return '\u200E$width×$height\u200E';
+}
 
 String productName(Map<String, dynamic> data, String id) {
   final value =
@@ -1584,7 +1597,7 @@ class _ProductManagementPageState extends State<ProductManagementPage> {
                                         : 'قیمت: ${formatPrice(price)} تومان',
                                   ),
                                   trailing:
-                                      Text('موجودی: ${quantity ?? '—'}'),
+                                      Text('موجودی: ${quantity == null ? '—' : persianDigits(quantity.toString())}'),
                                 );
                               }),
                               const Divider(),
