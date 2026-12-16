@@ -1,19 +1,184 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:firebase_core/firebase_core.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart' as intl;
 import 'package:url_launcher/url_launcher.dart';
 
+// Read-only connection to the Fidel public API.
+class FidelPublicFirestore {
+  static const String _host = 'fidel-api-nph9.onrender.com';
+  static final HttpClient _client = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 20);
+
+  FidelCollectionReference collection(String name) =>
+      FidelCollectionReference(['public', 'data', name]);
+
+  static Uri _makeUri(List<String> path, [Map<String, String>? query]) {
+    return Uri(
+      scheme: 'https',
+      host: _host,
+      pathSegments: path,
+      queryParameters: query,
+    );
+  }
+
+  static Future<dynamic> _request(
+    List<String> path, {
+    Map<String, String>? query,
+    bool allowNotFound = false,
+  }) async {
+    final request = await _client
+        .getUrl(_makeUri(path, query))
+        .timeout(const Duration(seconds: 25));
+    request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+
+    final response =
+        await request.close().timeout(const Duration(seconds: 25));
+    final body = await response.transform(utf8.decoder).join();
+
+    if (allowNotFound && response.statusCode == 404) return null;
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      var message = 'خطای سرور (${response.statusCode})';
+      try {
+        final decoded = jsonDecode(body);
+        if (decoded is Map && decoded['error'] != null) {
+          message = decoded['error'].toString();
+        }
+      } catch (_) {}
+      throw HttpException(message);
+    }
+
+    if (body.trim().isEmpty) return <String, dynamic>{};
+    return jsonDecode(body);
+  }
+
+  static Map<String, dynamic> _asMap(dynamic value) {
+    if (value is Map<String, dynamic>) return value;
+    if (value is Map) return Map<String, dynamic>.from(value);
+    return <String, dynamic>{};
+  }
+
+  static Future<List<QueryDocumentSnapshot<Map<String, dynamic>>>>
+      _readCollection(List<String> path, [Map<String, String>? query]) async {
+    final result = await _request(path, query: query);
+    final raw = result is Map ? result['documents'] : null;
+    if (raw is! List) {
+      return <QueryDocumentSnapshot<Map<String, dynamic>>>[];
+    }
+
+    return raw.map((item) {
+      final data = _asMap(item);
+      final id = (data.remove('id') ?? '').toString();
+      return QueryDocumentSnapshot<Map<String, dynamic>>(
+        id,
+        Map<String, dynamic>.from(data),
+      );
+    }).toList();
+  }
+
+  static Future<DocumentSnapshot<Map<String, dynamic>>> _readDocument(
+      List<String> path) async {
+    final result = await _request(path, allowNotFound: true);
+    if (result == null) {
+      return DocumentSnapshot<Map<String, dynamic>>(path.last, null);
+    }
+    final data = _asMap(result);
+    final id = (data.remove('id') ?? path.last).toString();
+    return DocumentSnapshot<Map<String, dynamic>>(
+      id,
+      Map<String, dynamic>.from(data),
+    );
+  }
+
+  static Stream<T> _watch<T>(Future<T> Function() load) async* {
+    while (true) {
+      try {
+        yield await load();
+      } catch (_) {
+        // Retry on the next polling cycle if the server is temporarily unavailable.
+      }
+      await Future<void>.delayed(const Duration(seconds: 8));
+    }
+  }
+}
+
+class DocumentSnapshot<T> {
+  final String id;
+  final T? _value;
+  const DocumentSnapshot(this.id, this._value);
+  T? data() => _value;
+}
+
+class QueryDocumentSnapshot<T> extends DocumentSnapshot<T> {
+  const QueryDocumentSnapshot(String id, T value) : super(id, value);
+  @override
+  T data() => super.data() as T;
+}
+
+class QuerySnapshot<T> {
+  final List<QueryDocumentSnapshot<T>> docs;
+  const QuerySnapshot(this.docs);
+}
+
+class FidelCollectionReference {
+  final List<String> _path;
+  final Map<String, String> _query;
+
+  const FidelCollectionReference(
+    this._path, {
+    Map<String, String> query = const <String, String>{},
+  }) : _query = query;
+
+  FidelDocumentReference doc(String id) =>
+      FidelDocumentReference([..._path, id]);
+
+  FidelCollectionReference collection(String name) =>
+      FidelCollectionReference([..._path, name]);
+
+  FidelCollectionReference where(String field, {required dynamic isEqualTo}) {
+    final next = <String, String>{..._query};
+    if (field == 'active' && isEqualTo == true) next['active'] = 'true';
+    return FidelCollectionReference(_path, query: next);
+  }
+
+  Stream<QuerySnapshot<Map<String, dynamic>>> snapshots() {
+    return FidelPublicFirestore._watch(() async {
+      final docs = await FidelPublicFirestore._readCollection(
+        _path,
+        _query.isEmpty ? null : _query,
+      );
+      return QuerySnapshot<Map<String, dynamic>>(docs);
+    });
+  }
+}
+
+class FidelDocumentReference {
+  final List<String> _path;
+  const FidelDocumentReference(this._path);
+
+  FidelCollectionReference collection(String name) =>
+      FidelCollectionReference([..._path, name]);
+
+  Future<DocumentSnapshot<Map<String, dynamic>>> get() =>
+      FidelPublicFirestore._readDocument(_path);
+
+  Stream<DocumentSnapshot<Map<String, dynamic>>> snapshots() {
+    return FidelPublicFirestore._watch(
+      () => FidelPublicFirestore._readDocument(_path),
+    );
+  }
+}
+
 const Color fidelBlue = Color(0xFF12345A);
 const Color fidelGold = Color(0xFFC5A66A);
-final FirebaseFirestore db = FirebaseFirestore.instance;
+final FidelPublicFirestore db = FidelPublicFirestore();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp();
   runApp(const FidelCustomerApp());
 }
 
