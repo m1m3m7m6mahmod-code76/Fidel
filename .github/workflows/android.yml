@@ -161,7 +161,7 @@ jobs:
 
           content, count = re.subn(
               r'android:label="[^"]*"',
-              'android:label="فیدل شاپ"',
+              'android:label="تشک فیدل"',
               content,
               count=1
           )
