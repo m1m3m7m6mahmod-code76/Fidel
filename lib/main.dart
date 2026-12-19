@@ -139,12 +139,56 @@ String productName(Map<String, dynamic> data, String id) {
 String productCategory(Map<String, dynamic> data, String id) {
   final value =
       readText(data['category'] ?? data['دسته‌بندی']).toLowerCase();
+  if (value.contains('accessor') ||
+      value.contains('لوازم') ||
+      value.contains('جانبی') ||
+      id.startsWith('accessory_')) {
+    return 'ACCESSORIES';
+  }
   if (value.contains('plus') ||
       value.contains('پلاس') ||
       id.endsWith('_plus')) {
     return 'PLUS';
   }
   return 'ECONOMY';
+}
+
+String productCategoryLabel(String category) {
+  switch (category) {
+    case 'PLUS':
+      return 'پلاس';
+    case 'ACCESSORIES':
+      return 'لوازم جانبی';
+    default:
+      return 'اکونومی';
+  }
+}
+
+String accessoryTypeLabel(String type) {
+  switch (type) {
+    case 'MATTRESS_PROTECTOR':
+      return 'محافظ تشک';
+    case 'PAD':
+      return 'پد';
+    case 'PILLOW':
+      return 'بالش';
+    default:
+      return 'نوع لوازم جانبی مشخص نشده';
+  }
+}
+
+String productAccessoryType(Map<String, dynamic> data) {
+  final value = readText(data['accessoryType'] ?? data['accessory_type']);
+  if (value == 'MATTRESS_PROTECTOR' ||
+      value == 'PAD' ||
+      value == 'PILLOW') {
+    return value;
+  }
+  final legacyName = readText(data['name']).toLowerCase();
+  if (legacyName.contains('محافظ')) return 'MATTRESS_PROTECTOR';
+  if (legacyName.contains('پد')) return 'PAD';
+  if (legacyName.contains('بالش')) return 'PILLOW';
+  return 'MATTRESS_PROTECTOR';
 }
 
 dynamic findPrice(Map<String, dynamic> data, int size) {
@@ -1459,6 +1503,8 @@ class _ProductManagementPageState extends State<ProductManagementPage> {
               _filterChip('اکونومی', 'ECONOMY'),
               const SizedBox(width: 8),
               _filterChip('پلاس', 'PLUS'),
+              const SizedBox(width: 8),
+              _filterChip('لوازم جانبی', 'ACCESSORIES'),
             ],
           ),
         ),
@@ -1528,7 +1574,8 @@ class _ProductManagementPageState extends State<ProductManagementPage> {
                         ),
                       ),
                       subtitle: Text(
-                        '${category == 'PLUS' ? 'پلاس' : 'اکونومی'}'
+                        '${productCategoryLabel(category)}'
+                        '${category == 'ACCESSORIES' ? ' • ${accessoryTypeLabel(productAccessoryType(data))}' : ''}'
                         '${best ? '  ★ پرفروش' : ''}',
                         textDirection: TextDirection.rtl,
                         textAlign: TextAlign.right,
@@ -1582,24 +1629,38 @@ class _ProductManagementPageState extends State<ProductManagementPage> {
                                         Text(readText(data['description'])),
                                   ),
                               ],
-                              ...productSizes.map((size) {
-                                final price = findPrice(data, size);
-                                final quantity = findQuantity(data, size);
-                                if (price == null && quantity == null) {
-                                  return const SizedBox.shrink();
-                                }
-                                return ListTile(
+                              if (category == 'ACCESSORIES' &&
+                                  productAccessoryType(data) == 'PILLOW')
+                                ListTile(
                                   dense: true,
-                                  title: Text('سایز ${sizeLabel(size)}'),
+                                  leading: const Icon(Icons.sell_outlined),
+                                  title: const Text('قیمت مستقل بالش'),
                                   subtitle: Text(
-                                    price == null
+                                    readText(data['price']).isEmpty
                                         ? 'قیمت ثبت نشده'
-                                        : 'قیمت: ${formatPrice(price)} تومان',
+                                        : '${formatPrice(data['price'])} تومان',
                                   ),
-                                  trailing:
-                                      Text('موجودی: ${quantity == null ? '—' : persianDigits(quantity.toString())}'),
-                                );
-                              }),
+                                )
+                              else
+                                ...productSizes.map((size) {
+                                  final price = findPrice(data, size);
+                                  final quantity = findQuantity(data, size);
+                                  if (price == null && quantity == null) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return ListTile(
+                                    dense: true,
+                                    title: Text('سایز ${sizeLabel(size)}'),
+                                    subtitle: Text(
+                                      price == null
+                                          ? 'قیمت ثبت نشده'
+                                          : 'قیمت: ${formatPrice(price)} تومان',
+                                    ),
+                                    trailing: Text(
+                                      'موجودی: ${quantity == null ? '—' : persianDigits(quantity.toString())}',
+                                    ),
+                                  );
+                                }),
                               const Divider(),
                               Wrap(
                                 alignment: WrapAlignment.center,
@@ -1705,7 +1766,9 @@ class _ProductEditorDialogState extends State<ProductEditorDialog> {
   late final TextEditingController description;
   final Map<int, TextEditingController> prices = {};
   final Map<int, TextEditingController> quantities = {};
+  late final TextEditingController standalonePrice;
   String category = 'ECONOMY';
+  String accessoryType = 'MATTRESS_PROTECTOR';
   bool saving = false;
 
   @override
@@ -1720,6 +1783,8 @@ class _ProductEditorDialogState extends State<ProductEditorDialog> {
     type = TextEditingController(text: readText(data['type']));
     description = TextEditingController(text: readText(data['description']));
     category = productCategory(data, widget.documentId ?? '');
+    accessoryType = productAccessoryType(data);
+    standalonePrice = TextEditingController(text: readText(data['price']));
     for (final size in productSizes) {
       prices[size] =
           TextEditingController(text: readText(findPrice(data, size)));
@@ -1741,6 +1806,8 @@ class _ProductEditorDialogState extends State<ProductEditorDialog> {
       final data = <String, dynamic>{
         'name': name.text.trim(),
         'category': category,
+        if (category == 'ACCESSORIES') 'accessoryType': accessoryType,
+        if (category != 'ACCESSORIES') 'accessoryType': FieldValue.delete(),
         'warranty': warranty.text.trim(),
         'height': height.text.trim(),
         'type': type.text.trim(),
@@ -1752,19 +1819,43 @@ class _ProductEditorDialogState extends State<ProductEditorDialog> {
         data['sortOrder'] = DateTime.now().millisecondsSinceEpoch;
         data['isBestseller'] = false;
       }
-      for (final size in productSizes) {
-        final priceText = prices[size]!.text.trim();
-        final quantityText = quantities[size]!.text.trim();
-        if (priceText.isNotEmpty) {
-          data['price_$size'] = parseNumber(priceText) ?? priceText;
-        } else if (widget.initialData.containsKey('price_$size')) {
-          data['price_$size'] = FieldValue.delete();
+      final isPillow =
+          category == 'ACCESSORIES' && accessoryType == 'PILLOW';
+      if (isPillow) {
+        final priceText = standalonePrice.text.trim();
+        if (priceText.isEmpty) {
+          showMessage(context, 'قیمت مستقل بالش را وارد کنید.');
+          setState(() => saving = false);
+          return;
         }
-        if (quantityText.isNotEmpty) {
-          data['quantity_$size'] =
-              parseNumber(quantityText) ?? quantityText;
-        } else if (widget.initialData.containsKey('quantity_$size')) {
-          data['quantity_$size'] = FieldValue.delete();
+        data['price'] = parseNumber(priceText) ?? priceText;
+        // بالش سایزبندی ندارد؛ مقادیر سایزهای قدیمی نیز از سند پاک می‌شوند.
+        for (final size in productSizes) {
+          if (widget.initialData.containsKey('price_$size')) {
+            data['price_$size'] = FieldValue.delete();
+          }
+          if (widget.initialData.containsKey('quantity_$size')) {
+            data['quantity_$size'] = FieldValue.delete();
+          }
+        }
+      } else {
+        if (widget.initialData.containsKey('price')) {
+          data['price'] = FieldValue.delete();
+        }
+        for (final size in productSizes) {
+          final priceText = prices[size]!.text.trim();
+          final quantityText = quantities[size]!.text.trim();
+          if (priceText.isNotEmpty) {
+            data['price_$size'] = parseNumber(priceText) ?? priceText;
+          } else if (widget.initialData.containsKey('price_$size')) {
+            data['price_$size'] = FieldValue.delete();
+          }
+          if (quantityText.isNotEmpty) {
+            data['quantity_$size'] =
+                parseNumber(quantityText) ?? quantityText;
+          } else if (widget.initialData.containsKey('quantity_$size')) {
+            data['quantity_$size'] = FieldValue.delete();
+          }
         }
       }
       await ref.set(data, SetOptions(merge: true));
@@ -1802,6 +1893,7 @@ class _ProductEditorDialogState extends State<ProductEditorDialog> {
     height.dispose();
     type.dispose();
     description.dispose();
+    standalonePrice.dispose();
     for (final controller in prices.values) {
       controller.dispose();
     }
@@ -1860,28 +1952,81 @@ class _ProductEditorDialogState extends State<ProductEditorDialog> {
                         value: 'PLUS',
                         child: Text('پلاس'),
                       ),
+                      DropdownMenuItem(
+                        value: 'ACCESSORIES',
+                        child: Text('لوازم جانبی'),
+                      ),
                     ],
                     onChanged: saving
                         ? null
-                        : (value) =>
-                            setState(() => category = value ?? 'ECONOMY'),
+                        : (value) => setState(() {
+                              category = value ?? 'ECONOMY';
+                            }),
                   ),
                   const SizedBox(height: 10),
-                  _field(warranty, 'مدت ضمانت'),
-                  _field(height, 'ارتفاع تشک'),
-                  _field(type, 'نوع ساخت و ویژگی‌ها', lines: 2),
+                  if (category == 'ACCESSORIES') ...[
+                    DropdownButtonFormField<String>(
+                      value: accessoryType,
+                      decoration: const InputDecoration(
+                        labelText: 'نوع لوازم جانبی',
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'MATTRESS_PROTECTOR',
+                          child: Text('محافظ تشک'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'PAD',
+                          child: Text('پد'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'PILLOW',
+                          child: Text('بالش'),
+                        ),
+                      ],
+                      onChanged: saving
+                          ? null
+                          : (value) => setState(() {
+                                accessoryType = value ?? 'MATTRESS_PROTECTOR';
+                              }),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  if (category != 'ACCESSORIES' ||
+                      accessoryType != 'PILLOW') ...[
+                    _field(warranty, 'مدت ضمانت'),
+                    _field(height, 'ارتفاع محصول'),
+                    _field(type, 'نوع ساخت و ویژگی‌ها', lines: 2),
+                  ],
                   _field(description, 'توضیحات محصول', lines: 3),
                   const SizedBox(height: 8),
-                  const Text(
-                    'قیمت و موجودی هر سایز',
-                    style: TextStyle(
-                      color: fidelBlue,
-                      fontSize: 17,
-                      fontWeight: FontWeight.bold,
+                  if (category == 'ACCESSORIES' &&
+                      accessoryType == 'PILLOW') ...[
+                    const Text(
+                      'قیمت مستقل بالش (بدون سایزبندی)',
+                      style: TextStyle(
+                        color: fidelBlue,
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  ...productSizes.map(
+                    const SizedBox(height: 8),
+                    _field(
+                      standalonePrice,
+                      'قیمت بالش به تومان',
+                      keyboardType: TextInputType.number,
+                    ),
+                  ] else ...[
+                    const Text(
+                      'قیمت و موجودی هر سایز',
+                      style: TextStyle(
+                        color: fidelBlue,
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ...productSizes.map(
                     (size) => Card(
                       child: Padding(
                         padding: const EdgeInsets.all(10),
@@ -1909,6 +2054,7 @@ class _ProductEditorDialogState extends State<ProductEditorDialog> {
                       ),
                     ),
                   ),
+                  ],
                 ],
               ),
             ),
@@ -2028,9 +2174,10 @@ class BestSellersPage extends StatelessWidget {
                         style: const TextStyle(fontWeight: FontWeight.bold),
                       ),
                       subtitle: Text(
-                        productCategory(data, doc.id) == 'PLUS'
-                            ? 'پلاس'
-                            : 'اکونومی',
+                        productCategoryLabel(productCategory(data, doc.id)) +
+                            (productCategory(data, doc.id) == 'ACCESSORIES'
+                                ? ' • ${accessoryTypeLabel(productAccessoryType(data))}'
+                                : ''),
                       ),
                       trailing: Wrap(
                         children: [
